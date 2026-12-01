@@ -13,14 +13,19 @@ import { enSeguimiento } from "@/lib/polizas/seguimiento";
 export const LIMITE_LISTADO = 200;
 
 /** Opción del selector de aseguradora, con sus reglas de cobranza (captura y conciliación). */
-export type OpcionAseguradora = Opcion & { usaPolizaVigor: boolean; ignoraRecibosDuplicados: boolean };
+export type OpcionAseguradora = Opcion & {
+  usaPolizaVigor: boolean;
+  ignoraRecibosDuplicados: boolean;
+  /** Claves de agente que se concilian (vacía = todas). */
+  clavesAgente: string[];
+};
 
 export async function getAseguradorasOpciones(): Promise<OpcionAseguradora[]> {
   await connection();
   const agenciaId = await getAgenciaId();
   const rows = await db.aseguradora.findMany({
     where: { agenciaId },
-    select: { id: true, nombre: true, usaPolizaVigor: true, ignoraRecibosDuplicados: true },
+    select: { id: true, nombre: true, usaPolizaVigor: true, ignoraRecibosDuplicados: true, clavesAgente: true },
     orderBy: { nombre: "asc" },
   });
   return rows.map((a) => ({
@@ -28,6 +33,7 @@ export async function getAseguradorasOpciones(): Promise<OpcionAseguradora[]> {
     label: a.nombre,
     usaPolizaVigor: a.usaPolizaVigor,
     ignoraRecibosDuplicados: a.ignoraRecibosDuplicados,
+    clavesAgente: a.clavesAgente,
   }));
 }
 

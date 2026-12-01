@@ -294,6 +294,9 @@ model Aseguradora {
   // Días después del vencimiento de un recibo en que aún se puede pagar sin que se cancele la
   // póliza (p. ej. MetLife 30, Quálitas 0). Pasado ese plazo el recibo está en riesgo.
   diasGracia              Int     @default(0) @map("dias_gracia")
+  // Claves de agente que la agencia concilia (p. ej. ["13219", "12959"]): el estado de cuenta de
+  // la promotoría trae a todos sus agentes y los demás renglones no se cruzan. Vacía = todos.
+  clavesAgente            String[] @default([]) @map("claves_agente")
 
   // Matriz de avisos automáticos por correo (Configuración → Avisos automáticos). null = ese
   // aviso no se envía para esta aseguradora.

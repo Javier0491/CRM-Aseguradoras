@@ -112,12 +112,19 @@ export type Mapeo = {
   folio: number | null;
   /** Fecha del recibo o inicio de su periodo (p. ej. la columna "INICIO"). */
   fecha: number | null;
+  /** Clave del agente (p. ej. "CLAVE AGENTE" de MetLife): filtra por Aseguradora.clavesAgente. */
+  agente: number | null;
 };
 
-/** Columnas opcionales del mapeo: sin ellas el cruce funciona, pero no se auto-crean recibos. */
-export const COLUMNAS_OPCIONALES = ["recibo", "folio", "fecha"] as const;
+/**
+ * Columnas opcionales del mapeo: sin recibo, folio o fecha el cruce funciona, pero no se
+ * auto-crean recibos; sin clave de agente se cruzan los renglones de todos los agentes.
+ */
+export const COLUMNAS_OPCIONALES = ["recibo", "folio", "fecha", "agente"] as const;
 
 const ES_FOLIO = /\bFOLIO\b/;
+/** "CLAVE AGENTE", "NO. DE AGENTE", "NÚMERO DEL AGENTE"…; nunca el nombre del agente. */
+const ES_CLAVE_AGENTE = /^(CLAVE|CVE|NUMERO|NUM|NO)( DE| DEL)? AGENTE$|^AGENTE (CLAVE|CVE|NUMERO|NUM|NO)$/;
 /** Fecha del recibo, de mayor a menor prioridad; nunca la de fin, nacimiento o emisión. */
 const NO_ES_FECHA_RECIBO = /\bFIN\b|\bHASTA\b|NACIMIENTO|EMISION|\bALTA\b/;
 const PRIORIDAD_FECHA: ((clave: string) => boolean)[] = [
@@ -153,6 +160,7 @@ export function adivinarMapeo(encabezados: Celda[] | undefined): Mapeo {
     recibo: buscar((n) => ES_RECIBO.test(n) && !ES_FOLIO.test(claveColumna(n))),
     folio: buscar((n) => ES_FOLIO.test(claveColumna(n))),
     fecha: columnaDeFecha(nombres),
+    agente: buscar((n) => ES_CLAVE_AGENTE.test(claveColumna(n))),
   };
 }
 
@@ -234,6 +242,12 @@ function leerFolio(c: Celda): string | null {
   return /^[A-Z0-9][A-Z0-9-]{0,39}$/.test(t) ? t : null;
 }
 
+/** Clave de agente de una celda ("12959", 12959, " 012959 "); null si está vacía o no parece clave. */
+function leerClave(c: Celda): string | null {
+  const t = typeof c === "number" && Number.isInteger(c) ? String(c) : texto(c).replace(/\s+/g, "").toUpperCase();
+  return /^[A-Z0-9-]{1,20}$/.test(t) ? t : null;
+}
+
 /** Convierte las filas de datos (debajo del encabezado) al formato del motor de conciliación. */
 export function construirFilas(filas: Celda[][], encabezado: number, mapeo: Mapeo): Conversion {
   const resultado: Conversion = { filas: [], omitidas: [], agrupadas: [] };
@@ -262,6 +276,7 @@ export function construirFilas(filas: Celda[][], encabezado: number, mapeo: Mape
     const recibo = Number(/^\d+/.exec(reciboTexto)?.[0] ?? NaN);
     const folio = mapeo.folio !== null ? leerFolio(celdas[mapeo.folio]) : null;
     const fecha = mapeo.fecha !== null ? leerFecha(celdas[mapeo.fecha]) : null;
+    const agente = mapeo.agente !== null ? leerClave(celdas[mapeo.agente]) : null;
     resultado.filas.push({
       fila,
       poliza,
@@ -269,6 +284,7 @@ export function construirFilas(filas: Celda[][], encabezado: number, mapeo: Mape
       ...(recibo >= 1 && recibo <= 999 && { recibo }),
       ...(folio && { folio }),
       ...(fecha && { fecha }),
+      ...(agente && { agente }),
     });
   });
 

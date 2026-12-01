@@ -194,6 +194,11 @@ export default async function AseguradorasPage() {
                             Ignora recibos duplicados
                           </Badge>
                         )}
+                        {a.clavesAgente.length > 0 && (
+                          <Badge variant="outline" className="text-muted-foreground">
+                            Concilia {a.clavesAgente.length === 1 ? "la clave" : "las claves"} {a.clavesAgente.join(", ")}
+                          </Badge>
+                        )}
                         {puedeEditar && (
                           <span className="relative z-[2] ml-auto">
                             <ReglasCobranzaDialog aseguradora={a} />

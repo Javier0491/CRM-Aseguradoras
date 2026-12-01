@@ -19,6 +19,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { actualizarReglasCobranza, type ReglasCobranza } from "@/lib/aseguradoras/actions";
+import { leerClavesAgente } from "@/lib/conciliacion/claves-agente";
 import { MAX_DIAS_GRACIA } from "@/lib/polizas/gracia";
 
 /** Diálogo (solo ADMIN) con las reglas de cobranza de una aseguradora. */
@@ -32,9 +33,11 @@ export function ReglasCobranzaDialog({
     usaPolizaVigor: aseguradora.usaPolizaVigor,
     ignoraRecibosDuplicados: aseguradora.ignoraRecibosDuplicados,
     diasGracia: aseguradora.diasGracia,
+    clavesAgente: aseguradora.clavesAgente,
   });
   // Texto del campo: se permite vaciarlo mientras se escribe.
   const [diasTexto, setDiasTexto] = React.useState(String(aseguradora.diasGracia));
+  const [clavesTexto, setClavesTexto] = React.useState(aseguradora.clavesAgente.join(", "));
   const [error, setError] = React.useState<string | null>(null);
   const [guardando, startGuardar] = React.useTransition();
 
@@ -45,8 +48,10 @@ export function ReglasCobranzaDialog({
         usaPolizaVigor: aseguradora.usaPolizaVigor,
         ignoraRecibosDuplicados: aseguradora.ignoraRecibosDuplicados,
         diasGracia: aseguradora.diasGracia,
+        clavesAgente: aseguradora.clavesAgente,
       });
       setDiasTexto(String(aseguradora.diasGracia));
+      setClavesTexto(aseguradora.clavesAgente.join(", "));
       setError(null);
     }
   }
@@ -57,8 +62,13 @@ export function ReglasCobranzaDialog({
       setError(`Los días de gracia deben ser un número entero entre 0 y ${MAX_DIAS_GRACIA}.`);
       return;
     }
+    const clavesAgente = leerClavesAgente(clavesTexto);
+    if (!clavesAgente) {
+      setError("Escribe las claves de agente separadas por coma; solo letras, números o guiones (máximo 50).");
+      return;
+    }
     startGuardar(async () => {
-      const r = await actualizarReglasCobranza(aseguradora.id, { ...reglas, diasGracia });
+      const r = await actualizarReglasCobranza(aseguradora.id, { ...reglas, diasGracia, clavesAgente });
       if (!r.ok) {
         setError(r.error);
         return;
@@ -133,6 +143,23 @@ export function ReglasCobranzaDialog({
               id={`${id}-duplicados`}
               checked={reglas.ignoraRecibosDuplicados}
               onCheckedChange={(v) => setReglas((r) => ({ ...r, ignoraRecibosDuplicados: v }))}
+            />
+          </div>
+          <div className="space-y-2">
+            <div className="space-y-1">
+              <Label htmlFor={`${id}-claves`}>Conciliar solo estas claves de agente</Label>
+              <p className="text-xs text-muted-foreground">
+                El estado de cuenta de la promotoría trae a todos sus agentes (p. ej. la columna &quot;CLAVE
+                AGENTE&quot; de MetLife). Escribe tus claves separadas por coma y los renglones de las demás no se
+                cruzan. Vacío: se concilian todos.
+              </p>
+            </div>
+            <Input
+              id={`${id}-claves`}
+              placeholder="Todas las claves"
+              value={clavesTexto}
+              onChange={(e) => setClavesTexto(e.target.value)}
+              className="font-mono"
             />
           </div>
           {error && <p className="text-xs text-destructive">{error}</p>}

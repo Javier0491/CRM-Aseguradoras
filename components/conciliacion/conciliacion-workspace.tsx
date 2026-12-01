@@ -59,6 +59,7 @@ import {
 } from "@/components/ui/table";
 import { analizarConciliacion, aplicarConciliacion } from "@/lib/conciliacion/actions";
 import { descartarRecibosDuplicados } from "@/lib/conciliacion/agrupar";
+import { filtrarPorClaves } from "@/lib/conciliacion/claves-agente";
 import {
   adivinarMapeo,
   COLUMNAS_OPCIONALES,
@@ -106,6 +107,7 @@ const ETIQUETAS_COLUMNA = {
   recibo: "Columna de recibo (opcional)",
   folio: "Folio del recibo (opcional)",
   fecha: "Fecha / inicio del recibo (opcional)",
+  agente: "Clave de agente (opcional)",
 } as const;
 
 /**
@@ -132,6 +134,8 @@ function autoMapear(hoja: Hoja): Pick<Archivo, "encabezado" | "mapeo" | "origen"
   return { encabezado, mapeo, origen: detectada ? "auto" : "sin_deteccion" };
 }
 type Analisis = { resultados: ResultadoMatch[]; resumen: ResumenMatch };
+/** Referencia estable: sin claves de agente configuradas se cruzan todos los renglones. */
+const SIN_CLAVES: string[] = [];
 
 const texto = (c: Celda | undefined) =>
   c === null || c === undefined ? "" : c instanceof Date ? c.toISOString().slice(0, 10) : String(c);
@@ -141,8 +145,11 @@ export function ConciliacionWorkspace({
   conEsquema,
   verComisiones,
 }: {
-  /** `ignoraRecibosDuplicados` (p. ej. Quálitas): del mismo recibo solo cuenta el primer renglón. */
-  aseguradoras: (Opcion & { ignoraRecibosDuplicados?: boolean })[];
+  /**
+   * `ignoraRecibosDuplicados` (p. ej. Quálitas): del mismo recibo solo cuenta el primer renglón.
+   * `clavesAgente`: solo se cruzan los renglones de esas claves de agente (vacía = todas).
+   */
+  aseguradoras: (Opcion & { ignoraRecibosDuplicados?: boolean; clavesAgente?: string[] })[];
   /** Aseguradoras que tienen matriz de comisiones. */
   conEsquema: string[];
   /** Solo SUPERADMIN: sin él no se muestran montos ni diferencias (el servidor tampoco los manda). */
@@ -163,14 +170,17 @@ export function ConciliacionWorkspace({
   const encabezados = hojaActual ? (hojaActual.filas[archivo!.encabezado] ?? []) : [];
   const aseguradoraElegida = aseguradoras.find((a) => a.value === aseguradora);
   const sinDuplicados = aseguradoraElegida?.ignoraRecibosDuplicados === true;
+  const clavesAgente = aseguradoraElegida?.clavesAgente ?? SIN_CLAVES;
   const conversion = React.useMemo(() => {
     if (!archivo || !hojaActual) return null;
     const c = construirFilas(hojaActual.filas, archivo.encabezado, archivo.mapeo);
-    if (!sinDuplicados) return c;
-    // Misma regla que aplica el servidor: aquí solo para mostrar qué renglones no cuentan.
-    const d = descartarRecibosDuplicados(c.filas);
-    return { ...c, filas: d.filas, agrupadas: [...c.agrupadas, ...d.agrupadas] };
-  }, [archivo, hojaActual, sinDuplicados]);
+    // Mismas reglas que aplica el servidor: aquí para mostrar qué renglones no cuentan.
+    const porClave = filtrarPorClaves(c.filas, clavesAgente);
+    const conClaves = { ...c, filas: porClave.filas, deOtrasClaves: porClave.fuera };
+    if (!sinDuplicados) return conClaves;
+    const d = descartarRecibosDuplicados(conClaves.filas);
+    return { ...conClaves, filas: d.filas, agrupadas: [...c.agrupadas, ...d.agrupadas] };
+  }, [archivo, hojaActual, sinDuplicados, clavesAgente]);
   const listoParaAnalizar = Boolean(aseguradora && conversion && conversion.filas.length > 0);
   const nombreAseguradora = aseguradoraElegida?.label;
 
@@ -447,6 +457,15 @@ export function ConciliacionWorkspace({
                   <strong className="text-foreground tabular-nums">{formatNumero(conversion.filas.length)}</strong>{" "}
                   renglones para cruzar
                 </span>
+                {clavesAgente.length > 0 && (
+                  <span className={cn(archivo.mapeo.agente === null && "text-warning")}>
+                    {archivo.mapeo.agente === null
+                      ? `Sin columna de clave de agente: se cruzan todos los renglones, no solo los de ${clavesAgente.join(", ")}.`
+                      : `Solo claves ${clavesAgente.join(", ")}: ${formatNumero(conversion.deOtrasClaves)} ${
+                          conversion.deOtrasClaves === 1 ? "renglón de otra clave no se cruza" : "renglones de otras claves no se cruzan"
+                        }.`}
+                  </span>
+                )}
                 {conversion.omitidas.length > 0 && (
                   <details>
                     <summary className="cursor-pointer hover:text-foreground">

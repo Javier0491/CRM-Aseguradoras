@@ -25,7 +25,7 @@ describe("estado de cuenta en PDF", () => {
     const estructura = detectarEstructura(hoja.filas);
     assert.equal(estructura.detectada, true);
     assert.equal(estructura.encabezado, 0);
-    assert.deepEqual(estructura.mapeo, { poliza: 0, comision: 4, recibo: 1, folio: 2, fecha: 3 });
+    assert.deepEqual(estructura.mapeo, { poliza: 0, comision: 4, recibo: 1, folio: 2, fecha: 3, agente: null });
 
     const { filas: renglones, omitidas } = construirFilas(hoja.filas, estructura.encabezado, estructura.mapeo);
     assert.equal(omitidas.length, 0);

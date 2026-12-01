@@ -4,14 +4,22 @@ import { revalidatePath } from "next/cache";
 
 import { getAdmin } from "@/lib/auth/dal";
 import { registrarBitacora } from "@/lib/bitacora/registrar";
+import { leerClavesAgente } from "@/lib/conciliacion/claves-agente";
 import { db } from "@/lib/db";
 import { MAX_DIAS_GRACIA } from "@/lib/polizas/gracia";
 
-export type ReglasCobranza = { usaPolizaVigor: boolean; ignoraRecibosDuplicados: boolean; diasGracia: number };
+export type ReglasCobranza = {
+  usaPolizaVigor: boolean;
+  ignoraRecibosDuplicados: boolean;
+  diasGracia: number;
+  /** Claves de agente que se concilian; vacía = todas. */
+  clavesAgente: string[];
+};
 
 const etiqueta = (r: ReglasCobranza) =>
   `${r.usaPolizaVigor ? "usa" : "sin"} póliza vigor, ${r.ignoraRecibosDuplicados ? "ignora" : "cuenta"} recibos duplicados, ` +
-  `${r.diasGracia} ${r.diasGracia === 1 ? "día" : "días"} de gracia`;
+  `${r.diasGracia} ${r.diasGracia === 1 ? "día" : "días"} de gracia, ` +
+  `concilia ${r.clavesAgente.length > 0 ? `claves ${r.clavesAgente.join(", ")}` : "todas las claves de agente"}`;
 
 /** Cambia las reglas de cobranza de una aseguradora de la agencia (solo ADMIN). */
 export async function actualizarReglasCobranza(
@@ -23,7 +31,9 @@ export async function actualizarReglasCobranza(
   if (
     typeof aseguradoraId !== "string" ||
     typeof reglas?.usaPolizaVigor !== "boolean" ||
-    typeof reglas?.ignoraRecibosDuplicados !== "boolean"
+    typeof reglas?.ignoraRecibosDuplicados !== "boolean" ||
+    !Array.isArray(reglas?.clavesAgente) ||
+    reglas.clavesAgente.some((c) => typeof c !== "string")
   ) {
     return { ok: false, error: "Datos inválidos." };
   }
@@ -31,20 +41,27 @@ export async function actualizarReglasCobranza(
     return { ok: false, error: `Los días de gracia deben ser un número entero entre 0 y ${MAX_DIAS_GRACIA}.` };
   }
 
+  const clavesAgente = leerClavesAgente(reglas.clavesAgente.join(" "));
+  if (!clavesAgente) {
+    return { ok: false, error: "Las claves de agente solo llevan letras, números o guiones (máximo 50 claves)." };
+  }
+
   const actual = await db.aseguradora.findUnique({
     where: { id: aseguradoraId, agenciaId: admin.agenciaId },
-    select: { nombre: true, usaPolizaVigor: true, ignoraRecibosDuplicados: true, diasGracia: true },
+    select: { nombre: true, usaPolizaVigor: true, ignoraRecibosDuplicados: true, diasGracia: true, clavesAgente: true },
   });
   if (!actual) return { ok: false, error: "La aseguradora ya no existe." };
   const nuevas = {
     usaPolizaVigor: reglas.usaPolizaVigor,
     ignoraRecibosDuplicados: reglas.ignoraRecibosDuplicados,
     diasGracia: reglas.diasGracia,
+    clavesAgente,
   };
   if (
     actual.usaPolizaVigor === nuevas.usaPolizaVigor &&
     actual.ignoraRecibosDuplicados === nuevas.ignoraRecibosDuplicados &&
-    actual.diasGracia === nuevas.diasGracia
+    actual.diasGracia === nuevas.diasGracia &&
+    actual.clavesAgente.join(",") === nuevas.clavesAgente.join(",")
   ) {
     return { ok: true };
   }

@@ -12,6 +12,8 @@ export type FilaEstado = {
   folio?: string;
   /** Fecha del recibo o inicio de su periodo (YYYY-MM-DD), si el archivo la trae. */
   fecha?: string;
+  /** Clave del agente del renglón, si el archivo la trae (ver Aseguradora.clavesAgente). */
+  agente?: string;
 };
 
 /**

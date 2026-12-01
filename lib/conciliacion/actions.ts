@@ -6,6 +6,7 @@ import { alcanceDe } from "@/lib/auth/alcance";
 import { esAdmin, getAdmin, getConciliador, getCurrentUser, veComisiones, type UsuarioSesion } from "@/lib/auth/dal";
 import { AclaracionError, registrarSeguimiento } from "@/lib/conciliacion/aclaraciones";
 import { agruparPorFolio, descartarRecibosDuplicados } from "@/lib/conciliacion/agrupar";
+import { filtrarPorClaves } from "@/lib/conciliacion/claves-agente";
 import {
   aplicarResultados,
   cruzarEstadoDeCuenta,
@@ -28,6 +29,7 @@ import { Prisma } from "@/lib/generated/prisma/client";
 const MAX_MONTO = 999_999_999_999.99;
 const FOLIO = /^[A-Z0-9][A-Z0-9-]{0,39}$/i;
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
+const CLAVE_AGENTE = /^[A-Z0-9-]{1,20}$/i;
 const fechaValida = (v: string) => FECHA.test(v) && new Date(`${v}T00:00:00Z`).toISOString().startsWith(v);
 
 /** Valida la forma de los renglones que manda el navegador (las Server Actions son públicas). */
@@ -36,7 +38,7 @@ function sanitizarFilas(raw: unknown): FilaEstado[] | null {
   const filas: FilaEstado[] = [];
   for (const item of raw) {
     if (typeof item !== "object" || item === null) return null;
-    const { fila, poliza, comisionPagada, recibo, folio, fecha } = item as Record<string, unknown>;
+    const { fila, poliza, comisionPagada, recibo, folio, fecha, agente } = item as Record<string, unknown>;
     if (typeof fila !== "number" || typeof poliza !== "string" || typeof comisionPagada !== "number") return null;
     if (!Number.isFinite(comisionPagada) || Math.abs(comisionPagada) > MAX_MONTO || !poliza.trim()) return null;
     if (recibo !== undefined && (typeof recibo !== "number" || !Number.isInteger(recibo) || recibo < 1 || recibo > 999)) {
@@ -44,6 +46,7 @@ function sanitizarFilas(raw: unknown): FilaEstado[] | null {
     }
     if (folio !== undefined && (typeof folio !== "string" || !FOLIO.test(folio))) return null;
     if (fecha !== undefined && (typeof fecha !== "string" || !fechaValida(fecha))) return null;
+    if (agente !== undefined && (typeof agente !== "string" || !CLAVE_AGENTE.test(agente))) return null;
     filas.push({
       fila,
       poliza: poliza.trim().slice(0, 60),
@@ -52,6 +55,7 @@ function sanitizarFilas(raw: unknown): FilaEstado[] | null {
       ...(recibo !== undefined && { recibo }),
       ...(folio !== undefined && { folio: folio.toUpperCase() }),
       ...(fecha !== undefined && { fecha }),
+      ...(agente !== undefined && { agente }),
     });
   }
   return filas;
@@ -76,11 +80,16 @@ async function validar(aseguradoraId: unknown, rawFilas: unknown): Promise<Valid
   // Solo aseguradoras de la agencia de la sesión.
   const aseguradora = await db.aseguradora.findUnique({
     where: { id: aseguradoraId, agenciaId: usuario.agenciaId },
-    select: { id: true, ignoraRecibosDuplicados: true },
+    select: { id: true, ignoraRecibosDuplicados: true, clavesAgente: true },
   });
   if (!aseguradora) return { ok: false, error: "La aseguradora no existe." };
-  const filas = sanitizarFilas(rawFilas);
-  if (!filas) return { ok: false, error: `El archivo no tiene renglones válidos (máximo ${MAX_FILAS_ESTADO}).` };
+  const todas = sanitizarFilas(rawFilas);
+  if (!todas) return { ok: false, error: `El archivo no tiene renglones válidos (máximo ${MAX_FILAS_ESTADO}).` };
+  // Solo las claves de agente que concilia la agencia (el navegador ya las filtró).
+  const filas = filtrarPorClaves(todas, aseguradora.clavesAgente).filas;
+  if (filas.length === 0) {
+    return { ok: false, error: `Ningún renglón es de las claves de agente que concilias (${aseguradora.clavesAgente.join(", ")}).` };
+  }
   // El navegador ya agrupa los folios repetidos (y descarta los recibos duplicados si la
   // aseguradora lo pide); se repite aquí porque no se confía en él.
   let limpias = agruparPorFolio(filas).filas;

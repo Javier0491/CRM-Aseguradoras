@@ -30,6 +30,7 @@ export async function getAseguradorasCatalogo() {
         usaPolizaVigor: true,
         ignoraRecibosDuplicados: true,
         diasGracia: true,
+        clavesAgente: true,
       },
     }),
     db.poliza.groupBy({
