@@ -2,21 +2,30 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { FileText, Loader2, Receipt, Search, UserRound, type LucideIcon } from "lucide-react";
+import { FileText, Loader2, Receipt, Search, UserRound, Users, type LucideIcon } from "lucide-react";
 
 import { Input } from "@/components/ui/input";
 import type { ResultadoBusqueda } from "@/lib/busqueda/queries";
 import { cn } from "@/lib/utils";
 
-const ESPERA_MS = 200;
+// Pausa corta tras cada tecla: no consulta letra por letra al escribir rápido.
+const ESPERA_MS = 120;
+/** Búsquedas recientes guardadas: al borrar o repetir letras, la respuesta sale al instante. */
+const MAX_RECIENTES = 30;
+// Pasado un minuto se vuelve a consultar, para que aparezca lo recién capturado.
+const VIGENCIA_RECIENTES_MS = 60_000;
 
 const GRUPOS: { tipo: ResultadoBusqueda["tipo"]; titulo: string; icono: LucideIcon }[] = [
   { tipo: "cliente", titulo: "Clientes", icono: UserRound },
   { tipo: "poliza", titulo: "Pólizas", icono: FileText },
+  { tipo: "asegurado", titulo: "Integrantes de póliza", icono: Users },
   { tipo: "recibo", titulo: "Recibos", icono: Receipt },
 ];
 
-/** Buscador del encabezado: clientes, pólizas y folios de recibo, navegable con teclado (Ctrl+K). */
+/**
+ * Buscador del encabezado: clientes, pólizas, integrantes de póliza (titular, cónyuge, hijos…) y
+ * folios de recibo, desde la primera letra y ordenado por parecido. Navegable con teclado (Ctrl+K).
+ */
 export function BusquedaGlobal() {
   const router = useRouter();
   const inputRef = React.useRef<HTMLInputElement>(null);
@@ -26,8 +35,9 @@ export function BusquedaGlobal() {
   const [abierto, setAbierto] = React.useState(false);
   const [activo, setActivo] = React.useState(0);
   const listaId = React.useId();
-  // Con menos de dos letras no se muestran resultados de una búsqueda anterior.
-  const visibles = q.trim().length >= 2 ? resultados : [];
+  // Con el cuadro vacío no se muestran resultados de una búsqueda anterior.
+  const visibles = q.trim().length >= 1 ? resultados : [];
+  const recientes = React.useRef(new Map<string, { resultados: ResultadoBusqueda[]; en: number }>());
 
   // Ctrl+K / ⌘K enfoca el buscador desde cualquier pantalla.
   React.useEffect(() => {
@@ -58,7 +68,14 @@ export function BusquedaGlobal() {
     if (temporizador.current) window.clearTimeout(temporizador.current);
     control.current?.abort();
     const texto = valor.trim();
-    if (texto.length < 2) {
+    if (texto.length < 1) {
+      setCargando(false);
+      return;
+    }
+    const guardado = recientes.current.get(texto.toLowerCase());
+    if (guardado && Date.now() - guardado.en < VIGENCIA_RECIENTES_MS) {
+      setResultados(guardado.resultados);
+      setActivo(0);
       setCargando(false);
       return;
     }
@@ -69,7 +86,14 @@ export function BusquedaGlobal() {
       try {
         const res = await fetch(`/api/buscar?q=${encodeURIComponent(texto)}`, { signal: actual.signal });
         const datos = (await res.json()) as { resultados: ResultadoBusqueda[] };
-        setResultados(datos.resultados ?? []);
+        const nuevos = datos.resultados ?? [];
+        if (res.ok) {
+          recientes.current.delete(texto.toLowerCase());
+          recientes.current.set(texto.toLowerCase(), { resultados: nuevos, en: Date.now() });
+          const masVieja = recientes.current.keys().next().value;
+          if (recientes.current.size > MAX_RECIENTES && masVieja !== undefined) recientes.current.delete(masVieja);
+        }
+        setResultados(nuevos);
         setActivo(0);
         setCargando(false);
       } catch {
@@ -104,7 +128,7 @@ export function BusquedaGlobal() {
     }
   }
 
-  const mostrar = abierto && q.trim().length >= 2;
+  const mostrar = abierto && q.trim().length >= 1;
 
   return (
     <div className="relative hidden md:block">
@@ -116,8 +140,8 @@ export function BusquedaGlobal() {
         aria-expanded={mostrar}
         aria-controls={listaId}
         aria-activedescendant={mostrar && visibles[activo] ? `${listaId}-${activo}` : undefined}
-        aria-label="Buscar póliza, cliente o recibo"
-        placeholder="Buscar póliza, cliente o folio…"
+        aria-label="Buscar cliente, póliza, asegurado o folio de recibo"
+        placeholder="Buscar cliente, póliza, asegurado…"
         value={q}
         onChange={(e) => buscar(e.target.value)}
         onFocus={() => setAbierto(true)}
