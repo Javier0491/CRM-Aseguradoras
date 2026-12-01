@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 
 import { agruparPorFolio, descartarRecibosDuplicados } from "@/lib/conciliacion/agrupar";
 import type { EsquemaResolucion } from "@/lib/conciliacion/comisiones";
-import { cruzarFilas, type PolizaCruce, type ReciboCruce } from "@/lib/conciliacion/cruce";
+import { cruzarFilas, variantesPoliza, type PolizaCruce, type ReciboCruce } from "@/lib/conciliacion/cruce";
 import type { FilaEstado } from "@/lib/conciliacion/tipos";
 import { extraerPolizaVigor, extraerPolizaVigorDeReferencia } from "@/lib/polizas/polizaParser";
 
@@ -173,6 +173,31 @@ describe("póliza vigor", () => {
   it("desde la referencia de pago", () => {
     assert.equal(extraerPolizaVigorDeReferencia("MEDICA00000I12345670"), "1234567");
     assert.equal(extraerPolizaVigorDeReferencia("SIN-FORMATO"), null);
+  });
+});
+
+describe("prefijo «M0» de MetLife", () => {
+  const m0 = (extra: Partial<PolizaCruce> = {}) =>
+    poliza({ numeroImpreso: "M0367279", polizaVigor: "M0367279", ...extra });
+
+  it("el estado de cuenta sin «M0» encuentra la póliza del CRM con «M0»", () => {
+    const { resultados } = cruzar([fila(2, { poliza: "367279" })], [m0()]);
+    assert.equal(resultados[0].estatus, "conciliado");
+    assert.equal(resultados[0].poliza?.numeroImpreso, "M0367279");
+  });
+
+  it("también al revés, y sin póliza vigor", () => {
+    const sinM0 = poliza({ numeroImpreso: "367279", polizaVigor: null });
+    assert.equal(cruzar([fila(2, { poliza: "M0367279" })], [sinM0], false).resultados[0].estatus, "conciliado");
+    assert.equal(cruzar([fila(2, { poliza: "367279" })], [m0({ polizaVigor: null })], false).resultados[0].estatus, "conciliado");
+  });
+
+  it("no confunde otro número ni quita otras letras", () => {
+    assert.equal(cruzar([fila(2, { poliza: "467279" })], [m0()]).resultados[0].estatus, "no_encontrado");
+    assert.deepEqual(variantesPoliza("367279"), ["367279", "M0367279"]);
+    assert.deepEqual(variantesPoliza("M0367279"), ["367279", "M0367279"]);
+    assert.deepEqual(variantesPoliza("AB12345"), ["AB12345"]);
+    assert.deepEqual(variantesPoliza("M0AB1"), ["M0AB1"]);
   });
 });
 

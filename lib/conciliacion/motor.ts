@@ -1,6 +1,6 @@
 import "server-only";
 
-import { cruzarFilas } from "@/lib/conciliacion/cruce";
+import { cruzarFilas, variantesPoliza } from "@/lib/conciliacion/cruce";
 import type { FilaEstado, ResultadoMatch } from "@/lib/conciliacion/tipos";
 import { polizasDe, type Alcance } from "@/lib/auth/alcance";
 import type { UsuarioSesion } from "@/lib/auth/dal";
@@ -29,8 +29,11 @@ import { extraerPolizaVigor } from "@/lib/polizas/polizaParser";
  */
 export async function cruzarEstadoDeCuenta(alcance: Alcance, aseguradoraId: string, filas: readonly FilaEstado[]) {
   const { agenciaId } = alcance;
-  const vigores = [...new Set(filas.map((f) => extraerPolizaVigor(f.poliza)).filter(Boolean))];
-  const impresos = [...new Set(filas.map((f) => f.poliza.trim().toUpperCase()).filter(Boolean))];
+  // Con y sin el «M0» de MetLife (ver variantesPoliza).
+  const vigores = [...new Set(filas.flatMap((f) => variantesPoliza(extraerPolizaVigor(f.poliza))))];
+  const impresos = [
+    ...new Set(filas.flatMap((f) => [f.poliza.trim().toUpperCase(), ...variantesPoliza(f.poliza)]).filter(Boolean)),
+  ];
 
   // Sin póliza vigor (p. ej. Quálitas) el renglón se cruza solo por el número impreso completo.
   const { usaPolizaVigor } = await db.aseguradora.findUniqueOrThrow({

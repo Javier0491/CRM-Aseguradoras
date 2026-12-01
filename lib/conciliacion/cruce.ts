@@ -53,6 +53,16 @@ export type PolizaCruce = {
 };
 
 const soloAlfanumerico = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
+// MetLife GMM: la carátula (y el CRM) dice «M0367279» y el estado de cuenta solo «367279».
+const PREFIJO_M0 = /^M0(?=\d+$)/;
+/** Llave para comparar números de póliza del archivo contra los del CRM (sin el «M0» de MetLife). */
+export const llavePoliza = (s: string) => soloAlfanumerico(s).replace(PREFIJO_M0, "");
+/** Cómo puede estar guardada en el CRM una póliza del archivo, para buscarla en la base. */
+export function variantesPoliza(s: string): string[] {
+  const llave = llavePoliza(s);
+  if (!llave) return [];
+  return /^\d+$/.test(llave) ? [llave, `M0${llave}`] : [llave];
+}
 const isoFecha = (d: Date) => d.toISOString().slice(0, 10);
 /**
  * La vigencia de la póliza incluye la fecha (YYYY-MM-DD); sin fecha, cualquiera la cubre. El fin
@@ -130,10 +140,11 @@ export function cruzarFilas({
       porcentaje: null,
     };
 
-    const vigor = usaPolizaVigor ? extraerPolizaVigor(fila.poliza) : null;
-    const impreso = soloAlfanumerico(fila.poliza);
+    const vigor = usaPolizaVigor ? llavePoliza(extraerPolizaVigor(fila.poliza)) : null;
+    const impreso = llavePoliza(fila.poliza);
     const coincidentes = polizas.filter(
-      (p) => (vigor && p.polizaVigor === vigor) || soloAlfanumerico(p.numeroImpreso) === impreso
+      (p) =>
+        (vigor && p.polizaVigor && llavePoliza(p.polizaVigor) === vigor) || llavePoliza(p.numeroImpreso) === impreso
     );
     if (coincidentes.length === 0) {
       return { ...base, estatus: "no_encontrado", detalle: "La póliza no está registrada con esta aseguradora." };
