@@ -121,7 +121,7 @@ async function cruzar(v: Extract<Validacion, { ok: true }>) {
  */
 function sinComisiones(resultados: ResultadoMatch[], resumen: ResumenMatch) {
   const detalle = (r: ResultadoMatch) => {
-    if (r.estatus === "diferencia") return "Cobrado según el estado de cuenta.";
+    if (r.estatus === "diferencia" || r.estatus === "conciliado") return r.detalle && "Cobrado según el estado de cuenta.";
     if (!r.detalle || !/comisi[oó]n/i.test(r.detalle)) return r.detalle;
     return /prima neta/i.test(r.detalle)
       ? "La póliza no tiene prima neta capturada: agrégala en su detalle y vuelve a analizar."
@@ -137,7 +137,7 @@ function sinComisiones(resultados: ResultadoMatch[], resumen: ResumenMatch) {
       porcentaje: null,
       base: null,
     })),
-    resumen: { ...resumen, esperada: 0, pagada: 0, pagadaAutoCreada: 0, pagadaSinCruce: 0 },
+    resumen: { ...resumen, esperada: 0, pagada: 0, pagadaAutoCreada: 0, pagadaSinCruce: 0, pagadaSinValidar: 0 },
   };
 }
 

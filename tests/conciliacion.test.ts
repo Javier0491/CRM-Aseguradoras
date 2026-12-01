@@ -175,3 +175,29 @@ describe("póliza vigor", () => {
     assert.equal(extraerPolizaVigorDeReferencia("SIN-FORMATO"), null);
   });
 });
+
+describe("aseguradora sin tabla de comisiones", () => {
+  const sinTabla = (filas: FilaEstado[], esquemasDe: EsquemaResolucion[] = []) =>
+    cruzarFilas({ filas, usaPolizaVigor: true, polizas: [poliza()], esquemas: esquemasDe, primerasVigencias: new Map() });
+
+  it("concilia con lo que reporta el estado de cuenta, sin validar el porcentaje", () => {
+    const { resultados, resumen } = sinTabla([{ fila: 2, poliza: "1234567", comisionPagada: 37.5 }]);
+    assert.equal(resultados[0].estatus, "conciliado");
+    assert.equal(resultados[0].recibo?.numero, 1);
+    assert.equal(resultados[0].comisionEsperada, null);
+    assert.equal(resumen.conciliado, 1);
+    assert.equal(resumen.pagadaSinValidar, 37.5);
+    assert.equal(resumen.esperada, 0);
+  });
+
+  it("un monto negativo se sigue revisando a mano", () => {
+    const { resultados } = sinTabla([{ fila: 2, poliza: "1234567", comisionPagada: -37.5 }]);
+    assert.equal(resultados[0].estatus, "revisar");
+  });
+
+  it("con tabla, pero sin renglón para el ramo, se revisa", () => {
+    const otroRamo: EsquemaResolucion = { ramo: "VIDA", anio_poliza: 1, porcentaje: 10, edad_minima: null, edad_maxima: null };
+    const { resultados } = sinTabla([{ fila: 2, poliza: "1234567", comisionPagada: 37.5 }], [otroRamo]);
+    assert.equal(resultados[0].estatus, "revisar");
+  });
+});

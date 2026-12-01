@@ -216,6 +216,15 @@ export function cruzarFilas({
       edadDelTitular(recibo.poliza.asegurados, recibo.fecha_vencimiento),
       esquemas
     );
+    // Aseguradora sin tabla de comisiones: el estado de cuenta es la fuente de la verdad de lo
+    // cobrado, así que el recibo se concilia con lo pagado aunque no se pueda validar el porcentaje.
+    if (!resuelto && esquemas.length === 0) {
+      return {
+        ...conRecibo,
+        estatus: "conciliado",
+        detalle: "Conciliado con lo que reporta el estado de cuenta; sin tabla de comisiones, no se validó el porcentaje.",
+      };
+    }
     if (!resuelto) {
       return {
         ...conRecibo,
@@ -334,6 +343,7 @@ export function cruzarFilas({
     pagada: 0,
     pagadaAutoCreada: 0,
     pagadaSinCruce: 0,
+    pagadaSinValidar: 0,
   };
   for (const r of resultados) {
     resumen[r.estatus]++;
@@ -345,6 +355,8 @@ export function cruzarFilas({
       resumen.pagada += r.comisionPagada;
     } else if (r.estatus === "auto_creado") {
       resumen.pagadaAutoCreada += r.comisionPagada;
+    } else if (r.estatus === "conciliado") {
+      resumen.pagadaSinValidar += r.comisionPagada;
     } else {
       resumen.pagadaSinCruce += r.comisionPagada;
     }
@@ -354,6 +366,7 @@ export function cruzarFilas({
   resumen.pagada = centavos(resumen.pagada);
   resumen.pagadaAutoCreada = centavos(resumen.pagadaAutoCreada);
   resumen.pagadaSinCruce = centavos(resumen.pagadaSinCruce);
+  resumen.pagadaSinValidar = centavos(resumen.pagadaSinValidar);
 
   return { resultados, resumen };
 }

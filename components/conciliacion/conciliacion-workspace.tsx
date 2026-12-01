@@ -570,6 +570,14 @@ export function ConciliacionWorkspace({
               <span title="Pagado en renglones no encontrados o por revisar">Pagado sin cruce</span>
               <span className="tabular-nums">{formatMoneda(analisis.resumen.pagadaSinCruce)}</span>
             </div>
+            {analisis.resumen.pagadaSinValidar !== 0 && (
+              <div className="flex justify-between gap-2 text-success">
+                <span title="Conciliados con lo que reporta el estado de cuenta: la aseguradora no tiene tabla de comisiones">
+                  Conciliado sin validar %
+                </span>
+                <span className="tabular-nums">{formatMoneda(analisis.resumen.pagadaSinValidar)}</span>
+              </div>
+            )}
           </div>
           )}
 

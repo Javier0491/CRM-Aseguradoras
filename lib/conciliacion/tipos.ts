@@ -17,7 +17,8 @@ export type FilaEstado = {
 };
 
 /**
- * - conciliado: el recibo existe y la comisión pagada coincide con la esperada.
+ * - conciliado: el recibo existe y la comisión pagada coincide con la esperada (o la aseguradora
+ *   no tiene tabla de comisiones y se toma lo que reporta el estado de cuenta).
  * - auto_creado: la póliza existe pero el recibo no; al aplicar se crea ya conciliado (el estado
  *   de cuenta es la fuente de la verdad de lo cobrado).
  * - ya_conciliado: el recibo ya estaba conciliado (p. ej. se volvió a subir el archivo).
@@ -79,6 +80,8 @@ export type ResumenMatch = Record<EstatusMatch, number> & {
   pagadaAutoCreada: number;
   /** Lo pagado en renglones sin comisión esperada (no encontrados, por revisar). */
   pagadaSinCruce: number;
+  /** Lo pagado en recibos conciliados sin tabla de comisiones (no se validó el porcentaje). */
+  pagadaSinValidar: number;
 };
 
 export type AnalisisResultado =
