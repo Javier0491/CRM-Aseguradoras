@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
 import {
@@ -26,6 +27,7 @@ import {
   leerReporteRobot,
   validarReporteRobot,
   validarResultado,
+  VERSION_ROBOT,
 } from "@/lib/cotizador/reglas";
 
 // El caso real con que se probó el robot en Qualitas el 2026-11-17.
@@ -376,5 +378,12 @@ describe("reporte de portales del robot", () => {
     assert.equal(leerReporteRobot(null), null);
     assert.equal(leerReporteRobot({ portales: [] }), null);
     assert.deepEqual(leerReporteRobot({ version: null, reportadoAt: "x", portales: [] }), { version: null, reportadoAt: "x", portales: [] });
+  });
+});
+
+describe("descarga del robot de oficina", () => {
+  it("el CRM ofrece la misma versión que dice el robot", () => {
+    const delRobot = /VERSION = "([^"]+)"/.exec(readFileSync("robot-oficina/lib/config.mjs", "utf8"))?.[1];
+    assert.equal(VERSION_ROBOT, delRobot);
   });
 });

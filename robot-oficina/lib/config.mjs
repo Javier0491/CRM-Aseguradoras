@@ -5,11 +5,11 @@
 // - El perfil de Chrome, las cookies y las claves de los portales viven en %LOCALAPPDATA%\ZenSecure\robot:
 //   NUNCA dentro de OneDrive (se sincronizaría a otras máquinas y Chrome bloquea su perfil).
 
-import { readFileSync, mkdirSync } from "node:fs";
+import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export const VERSION = "0.1.0";
+export const VERSION = "1.0.0";
 
 export const DIR_CONFIG = join(homedir(), ".zensecure");
 
@@ -36,6 +36,18 @@ function leerTexto(ruta) {
 export function leerLlave() {
   return process.env.ZS_ROBOT_LLAVE ?? leerTexto(join(DIR_CONFIG, "robot-cotizador.txt"));
 }
+
+/** ¿La llave viene de la variable de entorno? (entonces no se puede cambiar desde aquí). */
+export const llaveDeEntorno = () => Boolean(process.env.ZS_ROBOT_LLAVE);
+
+/** Guarda la llave que pegó la persona la primera vez (o al cambiarla). */
+export function guardarLlave(llave) {
+  mkdirSync(DIR_CONFIG, { recursive: true });
+  writeFileSync(join(DIR_CONFIG, "robot-cotizador.txt"), `${llave.trim()}\n`, "utf8");
+}
+
+/** ¿Tiene la forma de una llave del robot? (zsr_ + 43 caracteres; la valida de verdad el CRM). */
+export const pareceLlave = (s) => /^zsr_[A-Za-z0-9_-]{40,96}$/.test(s);
 
 export function urlCrm() {
   const url = process.env.ZS_CRM_URL ?? leerTexto(join(DIR_CONFIG, "crm-url.txt")) ?? "https://crm-aseguradoras-eight.vercel.app";

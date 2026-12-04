@@ -580,6 +580,14 @@ export const MINUTOS_ABANDONO = 20;
 /** Sin contacto del robot en este tiempo, la pantalla avisa que la computadora parece apagada. */
 export const MINUTOS_ROBOT_ACTIVO = 10;
 
+/**
+ * Versión del robot de oficina que se descarga en Multicotizador. Debe ser la misma que VERSION en
+ * robot-oficina/lib/config.mjs (lo revisa una prueba). Al cambiarla, armar y subir el .zip (scripts/subir-robot.ts).
+ */
+export const VERSION_ROBOT = "1.0.0";
+/** Dónde está el .zip del robot en el almacenamiento (una clave por versión: nunca se sobrescribe). */
+export const CLAVE_ZIP_ROBOT = `robot/ZenSecure-Robot-${VERSION_ROBOT}.zip`;
+
 /** Cómo ve el robot cada portal: con sesión (DENTRO), sin ella (FUERA) o todavía sin revisar. */
 export const ESTADOS_PORTAL = ["DENTRO", "FUERA", "SIN_REVISAR"] as const;
 export type EstadoPortal = (typeof ESTADOS_PORTAL)[number];

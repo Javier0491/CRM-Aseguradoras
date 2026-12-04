@@ -7,30 +7,11 @@
 // Lo escribe una persona de la oficina en esta misma ventana. La contraseña no se ve al escribirla y
 // queda cifrada para este usuario de Windows en esta computadora.
 
-import { createInterface } from "node:readline";
-
 import { prepararCarpetas } from "./lib/config.mjs";
 import { hayCifrado } from "./lib/cifrado.mjs";
+import { preguntar } from "./lib/consola.mjs";
 import { borrarClaves, guardarClaves, portalesConClaves } from "./lib/claves.mjs";
 import { PORTALES, porClave } from "./portales/index.mjs";
-
-function preguntar(texto, { secreta = false } = {}) {
-  return new Promise((resolve) => {
-    const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
-    if (secreta) {
-      rl._writeToOutput = (s) => {
-        if (s.includes(texto)) rl.output.write(s);
-        else if (s === "\r\n" || s === "\n") rl.output.write(s);
-        else rl.output.write("*".repeat(s.length));
-      };
-    }
-    rl.question(texto, (r) => {
-      rl.close();
-      if (secreta) process.stdout.write("\n");
-      resolve(r);
-    });
-  });
-}
 
 async function main() {
   prepararCarpetas();

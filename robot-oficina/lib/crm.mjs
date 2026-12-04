@@ -27,6 +27,16 @@ async function llamar(ruta, opciones = {}) {
   return { status: r.status, cuerpo };
 }
 
+/**
+ * ¿El CRM acepta la llave? true si sí; lanza LlaveInvalida si no; cualquier otro error (sin
+ * internet, CRM caído) se lanza tal cual. Pide la fila con la lista vacía: no toma ninguna solicitud.
+ */
+export async function probarLlave() {
+  const { status } = await llamar("/api/cotizador/robot?aseguradoras=", { headers: encabezados() });
+  if (status !== 200) throw new Error(`El CRM respondió ${status}.`);
+  return true;
+}
+
 /** Siguiente solicitud pendiente de esas aseguradoras, o null. */
 export async function pedirTrabajo(aseguradoras) {
   if (aseguradoras.length === 0) return null;

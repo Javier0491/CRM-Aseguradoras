@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Bot, Check, Copy, KeyRound, Loader2 } from "lucide-react";
+import { Bot, Check, Copy, Download, KeyRound, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -91,7 +91,13 @@ export function PanelRobot({ estado, esAdmin }: { estado: EstadoRobot; esAdmin: 
         <p className="text-xs text-muted-foreground">{texto}</p>
       </div>
       {esAdmin && (
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" asChild>
+            <a href="/cotizador/robot/descargar" title="Para la computadora de la oficina: Windows y Google Chrome">
+              <Download />
+              Descargar robot
+            </a>
+          </Button>
           {estado.configurado && (
             <Button variant="ghost" size="sm" disabled={ocupado} onClick={revocar}>
               Revocar llave
@@ -109,9 +115,8 @@ export function PanelRobot({ estado, esAdmin }: { estado: EstadoRobot; esAdmin: 
           <DialogHeader>
             <DialogTitle>Llave del robot cotizador</DialogTitle>
             <DialogDescription>
-              Cópiala ahora: no se vuelve a mostrar. Va en la computadora de la oficina, en el archivo
-              <code className="mx-1 rounded bg-muted px-1 font-mono text-xs">.zensecure\robot-cotizador.txt</code>
-              dentro de la carpeta del usuario. No la mandes por WhatsApp ni la pegues en otro lado.
+              Cópiala ahora: no se vuelve a mostrar. En la computadora de la oficina, descarga el robot, dale doble clic
+              a «Iniciar robot» y pégala cuando la pida. No la mandes por WhatsApp ni la pegues en otro lado.
             </DialogDescription>
           </DialogHeader>
           <p className="rounded-md border bg-muted/50 p-3 font-mono text-xs break-all select-all">{llave}</p>

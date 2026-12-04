@@ -15,11 +15,23 @@
 
 import { chromium } from "playwright-core";
 
-import { DIR_PERFIL, PUERTO_DEPURACION, TIEMPOS, VERSION, leerLlave, prepararCarpetas, urlCrm } from "./lib/config.mjs";
+import {
+  DIR_PERFIL,
+  PUERTO_DEPURACION,
+  TIEMPOS,
+  VERSION,
+  guardarLlave,
+  leerLlave,
+  llaveDeEntorno,
+  pareceLlave,
+  prepararCarpetas,
+  urlCrm,
+} from "./lib/config.mjs";
+import { preguntar } from "./lib/consola.mjs";
 import { registrar, avisarWindows } from "./lib/avisos.mjs";
 import { guardarCookiesDeSesion, restaurarCookiesDeSesion } from "./lib/sesiones.mjs";
 import { Guardia } from "./lib/guardia.mjs";
-import { LlaveInvalida, devolver, pedirTrabajo, reportarEstado, subirPdf } from "./lib/crm.mjs";
+import { LlaveInvalida, devolver, pedirTrabajo, probarLlave, reportarEstado, subirPdf } from "./lib/crm.mjs";
 import { ErrorCotizacion, SesionCerrada, anularAlertas, esperar } from "./lib/pagina.mjs";
 import { PORTALES, porClave } from "./portales/index.mjs";
 
@@ -75,13 +87,42 @@ async function cotizar(context, guardia, solicitud) {
   return { error: "No se pudo cotizar." };
 }
 
+/**
+ * Antes de abrir Chrome: que haya llave y que el CRM la acepte. La primera vez (o si la revocaron)
+ * la pide en esta ventana y la guarda. Sin internet no se puede comprobar: se sigue con la que hay.
+ */
+async function asegurarLlave() {
+  for (;;) {
+    if (leerLlave()) {
+      try {
+        await probarLlave();
+        return;
+      } catch (e) {
+        if (!(e instanceof LlaveInvalida)) {
+          registrar("No se pudo comprobar la llave con ZenSecure (¿sin internet?). Se sigue con la guardada.");
+          return;
+        }
+        console.log("\nLa llave guardada ya no sirve: la revocaron o se generó otra.");
+      }
+    }
+    if (llaveDeEntorno() || !process.stdin.isTTY) {
+      console.error("\nFalta una llave válida del robot. Un administrador la genera en ZenSecure → Multicotizador.\n");
+      process.exit(1);
+    }
+    console.log("\nPega la llave del robot y presiona Enter (clic derecho pega en esta ventana).");
+    console.log("La genera un administrador en ZenSecure → Multicotizador → «Generar llave».\n");
+    const llave = (await preguntar("Llave: ", { secreta: true })).trim();
+    if (!pareceLlave(llave)) {
+      console.log("Eso no parece la llave del robot: empieza con zsr_ y es larga. Intenta otra vez.");
+      continue;
+    }
+    guardarLlave(llave);
+  }
+}
+
 async function principal() {
   prepararCarpetas();
-  if (!leerLlave()) {
-    console.error("\nFalta la llave del robot. Un administrador la genera en ZenSecure → Multicotizador y se guarda en");
-    console.error("%USERPROFILE%\\.zensecure\\robot-cotizador.txt\n");
-    process.exit(1);
-  }
+  await asegurarLlave();
   registrar(`Robot ZenSecure ${VERSION} arrancando. CRM: ${urlCrm()}`);
 
   const context = await abrirChrome();

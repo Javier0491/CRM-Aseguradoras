@@ -19,15 +19,33 @@ computadora.
 4. Pide al CRM las cotizaciones de los portales con sesión, las cotiza y devuelve el precio.
    **Solo cotiza: nunca emite, paga ni envía nada.**
 
-## Instalar (computadora con Windows y Google Chrome)
+## Instalar en la oficina (Windows 10/11 de 64 bits y Google Chrome)
 
-1. Instalar Node.js 20 o más nuevo.
-2. En esta carpeta: `npm install`.
-3. Guardar la llave del robot (ZenSecure → Multicotizador → «Generar llave») en
-   `%USERPROFILE%\.zensecure\robot-cotizador.txt`.
-4. Opcional, para el nivel 3: `npm run claves -- guardar QUALITAS` (pide clave de agente, cuenta y
-   contraseña; la contraseña no se ve al escribirla).
-5. `npm start` y dejar la ventana abierta. Ctrl+C la apaga guardando las sesiones.
+1. Un administrador, en ZenSecure → Multicotizador: «Descargar robot» (ZenSecure-Robot.zip, ~37 MB,
+   trae su propio Node) y «Generar llave».
+2. En la computadora de la oficina: clic derecho en el .zip → «Extraer todo…» a una carpeta fija.
+3. Doble clic en «Iniciar robot». Si Windows dice «Windows protegió su PC» (el archivo no está
+   firmado): «Más información» → «Ejecutar de todas formas».
+4. La primera vez pide la llave: se pega y queda en `%USERPROFILE%\.zensecure\robot-cotizador.txt`.
+   Si después la revocan, la vuelve a pedir al arrancar.
+5. Entrar a cada portal en el Chrome que abre y dejar las dos ventanas abiertas.
+6. Opcional, nivel 3 (por ahora solo Qualitas): «Guardar claves de un portal».
+
+El paquete trae un LEEME.txt con estos pasos para la oficina.
+
+## Armar y publicar el paquete (quien programa)
+
+1. Si cambió el robot: subir `VERSION` en `lib/config.mjs` y `VERSION_ROBOT` en
+   `lib/cotizador/reglas.ts` del CRM (una prueba revisa que sean iguales).
+2. `node empaquetar.mjs` (en Windows de 64 bits; copia el node.exe con que se corre).
+3. Desde la carpeta del CRM: `npx tsx --conditions=react-server --env-file=.env scripts/subir-robot.ts`.
+   Cada versión tiene su propio archivo; nunca se sobrescribe uno ya subido.
+4. Publicar el CRM: el botón descarga la versión de `VERSION_ROBOT`.
+
+## Correrlo desde el código (quien programa)
+
+`npm install` y `npm start` en esta carpeta (Node 20 o más nuevo); claves con
+`npm run claves -- guardar QUALITAS`. Ctrl+C lo apaga guardando las sesiones.
 
 ## Portales
 
