@@ -51,7 +51,7 @@ export default async function MulticotizadorPage({ searchParams }: PageProps<"/c
       ) : (
         <RamoPendiente ramo={ramo} />
       )}
-      <ConexionesAseguradoras ramo={ramo} aseguradoras={aseguradoras} esAdmin={admin} />
+      <ConexionesAseguradoras ramo={ramo} aseguradoras={aseguradoras} esAdmin={admin} sesiones={estado?.portales ?? {}} />
     </>
   );
 }

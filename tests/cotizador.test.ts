@@ -23,6 +23,8 @@ import {
   MAX_ASEGURADORAS_POR_ENVIO,
   validarAseguradoras,
   validarDatosCotizacion,
+  leerReporteRobot,
+  validarReporteRobot,
   validarResultado,
 } from "@/lib/cotizador/reglas";
 
@@ -331,5 +333,48 @@ describe("multicotizador", () => {
     assert.equal(grupos.length, 2);
     assert.deepEqual(grupos[0].solicitudes.map((s) => s.id), ["d", "a", "b"]);
     assert.deepEqual(grupos[1].solicitudes.map((s) => s.id), ["c"]);
+  });
+});
+
+describe("reporte de portales del robot", () => {
+  const ahora = new Date("2026-12-04T18:00:00Z");
+  const validas = ["QUALITAS", "GNP", "PLAN_SEGURO"];
+
+  it("guarda los portales conocidos y limpia lo demás", () => {
+    const r = validarReporteRobot(
+      {
+        version: "1.0.0",
+        portales: [
+          { aseguradora: "qualitas", estado: "DENTRO", desde: "2026-12-04T17:00:00Z", mensaje: null, entraSola: true },
+          { aseguradora: "GNP", estado: "FUERA", desde: "no es fecha", mensaje: "  La sesión se cerró.  ", entraSola: "sí" },
+          { aseguradora: "PLAN_SEGURO", estado: "RARO", desde: "2027-01-01T00:00:00Z" },
+          { aseguradora: "QUALITAS", estado: "FUERA" },
+          { aseguradora: "AXA", estado: "DENTRO" },
+          null,
+        ],
+      },
+      validas,
+      ahora
+    );
+    assert.ok(r.ok);
+    assert.equal(r.valor.version, "1.0.0");
+    assert.equal(r.valor.reportadoAt, ahora.toISOString());
+    assert.deepEqual(r.valor.portales, [
+      { aseguradora: "QUALITAS", estado: "DENTRO", desde: "2026-12-04T17:00:00.000Z", mensaje: null, entraSola: true },
+      { aseguradora: "GNP", estado: "FUERA", desde: ahora.toISOString(), mensaje: "La sesión se cerró.", entraSola: false },
+      { aseguradora: "PLAN_SEGURO", estado: "SIN_REVISAR", desde: ahora.toISOString(), mensaje: null, entraSola: false },
+    ]);
+  });
+
+  it("rechaza un cuerpo sin lista de portales", () => {
+    assert.equal(validarReporteRobot({ version: "1" }, validas).ok, false);
+    assert.equal(validarReporteRobot(null, validas).ok, false);
+    assert.equal(validarReporteRobot({ portales: Array(51).fill({}) }, validas).ok, false);
+  });
+
+  it("lee el reporte guardado solo si tiene la forma esperada", () => {
+    assert.equal(leerReporteRobot(null), null);
+    assert.equal(leerReporteRobot({ portales: [] }), null);
+    assert.deepEqual(leerReporteRobot({ version: null, reportadoAt: "x", portales: [] }), { version: null, reportadoAt: "x", portales: [] });
   });
 });

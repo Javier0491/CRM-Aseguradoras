@@ -6,6 +6,7 @@ import { toast } from "sonner";
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { cambiarCanalCotizador } from "@/lib/cotizador/actions";
+import type { PortalRobot } from "@/lib/cotizador/reglas";
 import { ETIQUETA_RAMO, type AseguradoraDelRamo, type EleccionCanal, type RamoCotizador } from "@/lib/cotizador/aseguradoras";
 import { cn } from "@/lib/utils";
 
@@ -14,6 +15,18 @@ const OPCIONES: { valor: EleccionCanal; etiqueta: string; icono: typeof Bot }[] 
   { valor: "API", etiqueta: "API", icono: PlugZap },
   { valor: "APAGADO", etiqueta: "Apagada", icono: Power },
 ];
+
+/** Cómo está la sesión del portal en la computadora del robot (null = el robot no ha reportado). */
+function sesionDelPortal(p: PortalRobot | undefined): { texto: string; color: string; detalle?: string } | null {
+  if (!p) return null;
+  if (p.estado === "DENTRO") return { texto: "sesión abierta", color: "bg-success" };
+  if (p.estado === "SIN_REVISAR") return { texto: "revisando la sesión", color: "bg-muted-foreground" };
+  return {
+    texto: p.entraSola ? "sin sesión: el robot intenta entrar" : "sin sesión: entra al portal en la computadora del robot",
+    color: "bg-warning",
+    detalle: p.mensaje ?? undefined,
+  };
+}
 
 function motivoNoDisponible(valor: EleccionCanal): string {
   return valor === "API" ? "Falta conectar la API de esta aseguradora" : "El robot todavía no sabe cotizar en este portal";
@@ -27,10 +40,13 @@ export function ConexionesAseguradoras({
   ramo,
   aseguradoras,
   esAdmin,
+  sesiones = {},
 }: {
   ramo: RamoCotizador;
   aseguradoras: AseguradoraDelRamo[];
   esAdmin: boolean;
+  /** Último reporte del robot por clave de aseguradora (vacío si está apagado). */
+  sesiones?: Record<string, PortalRobot>;
 }) {
   const [ocupada, setOcupada] = React.useState<string | null>(null);
   const activas = aseguradoras.filter((a) => a.canal !== null).length;
@@ -64,12 +80,20 @@ export function ConexionesAseguradoras({
           {aseguradoras.map((a) => {
             const actual: EleccionCanal | null = a.apagada ? "APAGADO" : a.canal;
             const sinCanal = a.disponibles.length === 0;
+            const sesion = a.canal === "ROBOT" ? sesionDelPortal(sesiones[a.clave]) : null;
             return (
               <li key={a.clave} className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2">
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium">{a.nombre}</p>
-                  <p className="text-[11px] text-muted-foreground">
+                  <p className="text-[11px] text-muted-foreground" title={sesion?.detalle}>
                     {sinCanal ? "Próximamente: falta robot o API" : a.canal === null ? "Apagada" : a.canal === "API" ? "Por API" : "Por robot"}
+                    {sesion && (
+                      <>
+                        {" · "}
+                        <span aria-hidden className={cn("mr-1 inline-block size-1.5 rounded-full align-middle", sesion.color)} />
+                        {sesion.texto}
+                      </>
+                    )}
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1" role="radiogroup" aria-label={`Conexión de ${a.nombre}`}>

@@ -1,0 +1,357 @@
+// El Potosí — Oficina virtual → Cotizador → Seguro de Automóvil (autos.elpotosi.com.mx, controles Kendo).
+//
+// Escaneado el 2026-11-25 con la sesión abierta en la ventana del robot. Todo en una página:
+//  - #TipoAnualidad (1 anual), #InicioVigenciaMultiAnual (dd/mm/aaaa), #Ubicaciones (autocompletado Kendo con
+//    el MUNICIPIO; no acepta C.P.; lista #Ubicaciones_listbox «GUADALAJARA, JALISCO»). Sale un aviso del C.P. que
+//    se cierra con #btnAceptarMensajeCheck. #EdadConductor, #Genero (M/F), #CP (select que llena el municipio).
+//  - #cheEsLegalizado / #cheFronterizo, #AnioVehFiltro y #DescVeh (autocompletado: «NISSAN VERSA ADVANCE T/M,
+//    STD 4 PTAS…»; al elegir se llena #txtClaveVehiculo). #TipoUso (22 particular), #NumRemolques,
+//    #cboFormaAseguramiento (1 comercial, 3 convenido), radios TipoPersona F/M.
+//  - Botones de paquete AMPLIA / AMPLIA MÁS / LIMITADA / BÁSICA / RC OBLIGATORIA: cotizan al momento.
+//  - Tabla de coberturas: renglones con ids «CoberturasPaquete_<guid>__Deducible / __SumaAsegurada /
+//    __SumaBaseOcupante / __PMA»; recalcula sola al cambiar (con selectOption; un change hecho a mano NO
+//    recalcula). Valores de fábrica que NO son el paquete básico: GMO $50,000 y muerte del conductor $200,000
+//    (mínimo). Opcionales: renglón #OPC<código> con «+» (a.agregarCobOpc) que muestra #COB<código>.
+//  - Descuento: #btnVerDescuento abre «Desglose Descuento» con el «Porcentaje máximo de descuento» (15 % ese
+//    día); se escribe en #DesctoCom.
+//  - Formas de pago: #PlanesPago_{0..3}__NoRecibos / __PrimerRecibo / __OtrosRecibos / __Total (contado,
+//    semestral, trimestral, mensual), ya recalculadas.
+//  - Nunca «Guardar» ni «Ir a emisión»: precio de pantalla, sin folio ni PDF.
+
+import { ErrorCotizacion, SesionCerrada, aNumero, ddmmaaaa, edad, esperar, mejorOpcion, normalizar } from "../lib/pagina.mjs";
+import { estadoDeCP } from "../lib/estados.mjs";
+
+const PORTAL = "https://portal.elpotosi.com.mx/Inicio/";
+const COTIZADOR = "https://autos.elpotosi.com.mx/SeguroDeAutomovil/oficinavirtual/CotizadorAutos/Cotizacion";
+
+async function estaDentro(page) {
+  if (!page.url().startsWith("https://portal.elpotosi.com.mx/Inicio")) return false;
+  const texto = await page.evaluate(() => document.body?.innerText ?? "").catch(() => "");
+  return texto.includes("Oficina Virtual") && texto.includes("Salir");
+}
+
+// ───────────────────────────── ayudas ─────────────────────────────
+
+/** Pone un valor en un control Kendo (numérico, lista, fecha) o en el input/select normal. */
+async function kendo(page, id, valor) {
+  await page.evaluate(
+    ([id, v]) => {
+      const $ = window.jQuery;
+      const e = $("#" + id);
+      const w = e.data("kendoNumericTextBox") || e.data("kendoDropDownList") || e.data("kendoComboBox") || e.data("kendoDatePicker");
+      if (w) {
+        w.value(e.data("kendoDatePicker") ? kendo.parseDate(v, "dd/MM/yyyy") : v);
+        w.trigger("change");
+      } else {
+        e.val(v).trigger("change");
+      }
+    },
+    [id, valor]
+  );
+}
+
+async function cerrarAvisoCP(page) {
+  const b = page.locator("#btnAceptarMensajeCheck").filter({ visible: true });
+  if (await b.isVisible().catch(() => false)) {
+    await b.click();
+    await esperar(800);
+  }
+}
+
+const total = (page) => page.evaluate(() => document.querySelector("#PlanesPago_0__Total")?.value ?? "");
+
+/** Espera a que la tabla se recalcule (cambia el total o pasan unos segundos). */
+async function despuesDe(page, accion, ms = 8000) {
+  const antes = await total(page);
+  await accion();
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    await esperar(500);
+    if ((await total(page)) !== antes) break;
+  }
+  await esperar(1200);
+}
+
+/** Id del control de un renglón de la tabla de coberturas (por nombre de cobertura y sufijo del id). */
+const idDe = (page, nombre, sufijo) =>
+  page.evaluate(
+    ([n, s]) => {
+      for (const tr of document.querySelectorAll("tr")) {
+        if (tr.classList.contains("hidden") || tr.querySelector("tr")) continue;
+        if (!(tr.cells[1]?.innerText.trim() ?? "").startsWith(n)) continue;
+        return tr.querySelector(`[id$='${s}']`)?.id ?? null;
+      }
+      return null;
+    },
+    [nombre, sufijo]
+  );
+
+const opcionesDe = (page, id) => page.$eval(`#${id}`, (s) => [...s.options].map((o) => ({ valor: o.value, texto: o.text.trim() })));
+
+const EXTRAS = {
+  GASTOS_TRANSPORTE_PT: "AGTA",
+  GASTOS_TRANSPORTE_PP: "AGTA",
+  EXENCION_DEDUCIBLE_PT_DM: "EDPT",
+  AUTO_AGENCIA: "REPA",
+  LLANTAS: "LLRI",
+  RINES: "LLRI",
+  AUTO_SUSTITUTO: "AUSU",
+  ROBO_PARCIAL: "ROBP",
+};
+
+async function agregarOpcional(page, codigo) {
+  const ya = await page.evaluate((c) => !document.querySelector(`#COB${c}`)?.classList.contains("hidden"), codigo);
+  if (ya) return true;
+  const mas = page.locator(`#OPC${codigo} a.agregarCobOpc`);
+  if (!(await mas.count())) return false;
+  await despuesDe(page, () => mas.click());
+  return page.evaluate((c) => !document.querySelector(`#COB${c}`)?.classList.contains("hidden"), codigo);
+}
+
+// ───────────────────────────── cotizar ─────────────────────────────
+
+async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
+  const v = datos.vehiculo ?? {};
+  const cob = datos.coberturas ?? {};
+  const conductor = datos.conductor ?? {};
+  const avisos = [];
+  const paso = (t) => registrar(`  El Potosí: ${t}`);
+
+  if (!conductor.municipio) throw new ErrorCotizacion("El Potosí necesita el municipio de circulación.");
+  if (!conductor.fechaNacimiento || !conductor.sexo) throw new ErrorCotizacion("El Potosí necesita la fecha de nacimiento y el sexo del conductor.");
+  if ((v.tipo ?? "AUTO") === "MOTO") throw new ErrorCotizacion("El robot no cotiza motos en El Potosí.");
+
+  paso("abriendo el cotizador");
+  await page.goto(COTIZADOR, { waitUntil: "domcontentloaded", timeout: 60_000 });
+  try {
+    await page.locator("#Ubicaciones").waitFor({ state: "visible", timeout: 30_000 });
+  } catch {
+    if (/login/i.test(page.url())) throw new SesionCerrada("El Potosí pide volver a entrar.");
+    throw new ErrorCotizacion("No abrió el cotizador de El Potosí.");
+  }
+  await esperar(2500);
+
+  // Vigencia
+  await page.locator("#TipoAnualidad").selectOption("1").catch(() => {});
+  if (datos.vigenciaInicio && (await page.inputValue("#InicioVigenciaMultiAnual")) !== ddmmaaaa(datos.vigenciaInicio)) {
+    await kendo(page, "InicioVigenciaMultiAnual", ddmmaaaa(datos.vigenciaInicio));
+    await esperar(1000);
+  }
+
+  // Municipio (autocompletado) → C.P.
+  paso(`municipio ${conductor.municipio}`);
+  const estado = estadoDeCP(conductor.codigoPostal);
+  const u = page.locator("#Ubicaciones");
+  await u.click();
+  await u.pressSequentially(String(conductor.municipio).toUpperCase(), { delay: 90 });
+  const lista = page.locator("#Ubicaciones_listbox li").filter({ visible: true });
+  await lista.first().waitFor({ timeout: 15_000 }).catch(() => {});
+  const sugerencias = await lista.allInnerTexts();
+  const muni = normalizar(conductor.municipio);
+  const candidatas = sugerencias.filter((s) => normalizar(s.split(",")[0]) === muni);
+  const elegida = candidatas.find((s) => estado && normalizar(s).endsWith(normalizar(estado))) ?? (candidatas.length === 1 ? candidatas[0] : null);
+  if (!elegida) {
+    throw new ErrorCotizacion(`El Potosí no encontró el municipio «${conductor.municipio}»${estado ? ` en ${estado}` : ""}. Opciones: ${sugerencias.slice(0, 8).join(" · ") || "ninguna"}.`);
+  }
+  await lista.filter({ hasText: elegida }).first().click();
+  await esperar(3000);
+  await cerrarAvisoCP(page);
+
+  await kendo(page, "EdadConductor", edad(conductor.fechaNacimiento));
+  await kendo(page, "Genero", conductor.sexo === "M" ? "F" : "M");
+  const cps = await opcionesDe(page, "CP");
+  if (!cps.some((o) => o.valor === String(conductor.codigoPostal))) {
+    throw new ErrorCotizacion(`El C.P. ${conductor.codigoPostal} no está en ${elegida} según El Potosí.`);
+  }
+  await kendo(page, "CP", String(conductor.codigoPostal));
+  await esperar(1500);
+  await cerrarAvisoCP(page);
+
+  // Procedencia
+  const procedencia = v.procedencia ?? "RESIDENTE";
+  if (procedencia === "LEGALIZADO") await page.locator("#cheEsLegalizado").check();
+  if (procedencia === "FRONTERIZO") await page.locator("#cheFronterizo").check();
+
+  // Vehículo
+  paso(`buscando ${v.anio} ${v.marca} ${v.modelo}`);
+  await kendo(page, "AnioVehFiltro", Number(v.anio));
+  await esperar(1500);
+  const d = page.locator("#DescVeh");
+  await d.click();
+  await d.fill("");
+  await d.pressSequentially(`${v.marca} ${v.modelo}`.toUpperCase(), { delay: 80 });
+  const vehs = page.locator("#DescVeh_listbox li").filter({ visible: true });
+  await vehs.first().waitFor({ timeout: 20_000 }).catch(() => {});
+  const textos = (await vehs.allInnerTexts()).map((t) => t.trim().replace(/\s+/g, " "));
+  if (!textos.length) throw new ErrorCotizacion(`El Potosí no encontró «${v.marca} ${v.modelo}» ${v.anio}.`);
+  const { elegida: version, empatadas } = mejorOpcion(textos, `${v.modelo} ${v.version ?? ""}`, { transmision: v.transmision });
+  if (!version) {
+    throw new ErrorCotizacion(`Hay varias versiones posibles de ${v.marca} ${v.modelo} ${v.anio} en El Potosí; indica cuál: ${(empatadas.length > 1 ? empatadas : textos).slice(0, 8).join(" · ")}.`);
+  }
+  await vehs.filter({ hasText: version.split(",")[0] }).first().click();
+  await esperar(3500);
+  const clave = await page.inputValue("#txtClaveVehiculo");
+  if (!clave) throw new ErrorCotizacion("El Potosí no asignó la clave del vehículo.");
+
+  await page.locator("#NumRemolques").selectOption("0").catch(() => {});
+  const valor = v.valor ?? "COMERCIAL";
+  if (valor === "FACTURA") avisos.push("El Potosí no tiene valor factura; se cotizó a valor comercial.");
+  await page.locator("#cboFormaAseguramiento").selectOption(valor === "CONVENIDO" ? "3" : "1").catch(() => {});
+  await page.locator(`input[name=TipoPersona][value=${(datos.tipoPersona ?? "FISICA") === "MORAL" ? "M" : "F"}]`).check().catch(() => {});
+
+  // Paquete
+  paso("paquete y coberturas");
+  const paquete = cob.paquete ?? "AMPLIA";
+  const boton = { AMPLIA: "AMPLIA", LIMITADA: "LIMITADA", RC: "RC OBLIGATORIA" }[paquete];
+  await page.locator("input[type=button], button, a").filter({ visible: true }).filter({ hasText: new RegExp(`^${boton}$`) }).first().click().catch(async () => {
+    await page.locator(`input[type=button][value='${boton}']`).first().click();
+  });
+  for (let i = 0; i < 40 && !aNumero(await total(page)); i++) await esperar(500);
+  if (!aNumero(await total(page))) throw new ErrorCotizacion("El Potosí no cotizó el paquete.");
+  await esperar(2000);
+
+  const anotar = (a) => a && avisos.push(a);
+  const pct = (o) => aNumero(o.texto) ?? aNumero(o.valor) ?? -1;
+  for (const [nombre, pedido] of [["DAÑOS MATERIALES", cob.deducibleDM ?? 5], ["ROBO TOTAL", cob.deducibleRT ?? 10]]) {
+    if (paquete === "RC" || (paquete === "LIMITADA" && nombre === "DAÑOS MATERIALES")) continue;
+    const id = await idDe(page, nombre, "__Deducible");
+    if (!id) continue;
+    const ops = await opcionesDe(page, id);
+    const o = ops.find((x) => pct(x) === pedido) ?? ops.slice().sort((a, b) => Math.abs(pct(a) - pedido) - Math.abs(pct(b) - pedido))[0];
+    if (!o) continue;
+    await despuesDe(page, () => page.locator(`#${id}`).selectOption(o.valor));
+    if (pct(o) !== pedido) anotar(`${nombre.toLowerCase()}: El Potosí no tiene deducible de ${pedido}%; se usó ${o.texto}%.`);
+  }
+  if (cob.responsabilidadCivil) {
+    const id = await idDe(page, "RESPONSABILIDAD CIVIL", "__SumaAsegurada");
+    if (id) {
+      const ops = await opcionesDe(page, id);
+      const m = (o) => aNumero(o.texto) ?? 0;
+      const o = ops.find((x) => m(x) === cob.responsabilidadCivil) ?? ops.filter((x) => m(x) >= cob.responsabilidadCivil).sort((a, b) => m(a) - m(b))[0] ?? ops.sort((a, b) => m(b) - m(a))[0];
+      await despuesDe(page, () => page.locator(`#${id}`).selectOption({ label: o.texto }));
+      if (m(o) !== cob.responsabilidadCivil) anotar(`Responsabilidad civil: El Potosí llega hasta $${o.texto}.`);
+    }
+  }
+  if (cob.gastosMedicosOcupantes) {
+    const id = await idDe(page, "GASTOS MÉDICOS OCUPANTES", "__SumaBaseOcupante");
+    if (id) {
+      const suma = Math.min(Math.max(cob.gastosMedicosOcupantes, 50_000), 250_000);
+      if (suma !== cob.gastosMedicosOcupantes) anotar(`Gastos médicos ocupantes: El Potosí acepta de $50,000 a $250,000; se usó $${suma.toLocaleString("es-MX")}.`);
+      const g = page.locator(`#${id}`);
+      await despuesDe(page, async () => {
+        await g.click();
+        await g.press("Control+a");
+        await g.pressSequentially(String(suma), { delay: 50 });
+        await g.press("Tab");
+      });
+    }
+  }
+  if (cob.muerteConductor) {
+    const id = await idDe(page, "MUERTE ACCIDENTAL AL CONDUCTOR", "__SumaAsegurada");
+    if (id) {
+      const ops = await opcionesDe(page, id);
+      const m = (o) => aNumero(o.texto) ?? 0;
+      const o = ops.find((x) => m(x) === cob.muerteConductor) ?? ops.filter((x) => m(x) >= cob.muerteConductor).sort((a, b) => m(a) - m(b))[0];
+      if (o) {
+        await despuesDe(page, () => page.locator(`#${id}`).selectOption(o.valor));
+        if (m(o) !== cob.muerteConductor) anotar(`Muerte accidental al conductor: el mínimo de El Potosí es $${o.texto}.`);
+      }
+    }
+  }
+  if (cob.rcDanosOcupantes) {
+    if (await agregarOpcional(page, "RCOC")) avisos.push("RC ocupantes agregada con la suma que trae El Potosí de fábrica.");
+    else avisos.push("No se pudo agregar RC ocupantes en El Potosí.");
+  }
+  if (cob.rcComplementariaPersonas) avisos.push("El Potosí trae «RC en exceso» de fábrica; la RC complementaria no se ajustó.");
+  for (const extra of cob.extras ?? []) {
+    const codigo = EXTRAS[extra];
+    if (!codigo || !(await agregarOpcional(page, codigo))) avisos.push(`El extra «${extra}» no se pudo agregar en El Potosí.`);
+  }
+  if (datos.notas) avisos.push(`El robot no aplica las notas escritas a mano: «${String(datos.notas).slice(0, 150)}». Revísalas.`);
+
+  // Descuento máximo
+  let bonificacion = null;
+  if (cob.bonificacionMaxima !== false) {
+    await page.evaluate(() => document.querySelector("#btnVerDescuento")?.click());
+    await esperar(2500);
+    const max = await page.evaluate(() => (document.body.innerText.match(/Porcentaje máximo de descuento:\s*(\d+(?:\.\d+)?)\s*%/i) || [])[1] ?? null);
+    const cerrar = page.locator(".modal button.close, .modal [data-dismiss=modal]").filter({ visible: true }).first();
+    if (await cerrar.isVisible().catch(() => false)) await cerrar.click();
+    await esperar(800);
+    if (max) {
+      bonificacion = Number(max);
+      const c = page.locator("#DesctoCom");
+      await despuesDe(page, async () => {
+        await c.click();
+        await c.press("Control+a");
+        await c.pressSequentially(String(bonificacion), { delay: 60 });
+        await c.press("Tab");
+      });
+    } else {
+      avisos.push("No se pudo leer el descuento máximo de El Potosí; se cotizó sin descuento.");
+    }
+  }
+
+  // Leer
+  const planes = await page.evaluate(() =>
+    [0, 1, 2, 3].map((i) => {
+      const v = (s) => document.querySelector(`#PlanesPago_${i}__${s}`)?.value ?? null;
+      return { recibos: v("NoRecibos"), primero: v("PrimerRecibo"), otros: v("OtrosRecibos"), total: v("Total"), nombre: document.querySelector(`#PlanesPago_${i}__Total`)?.closest("tr")?.cells[0]?.innerText.trim() ?? "" };
+    })
+  );
+  const FORMAS = ["CONTADO", "SEMESTRAL", "TRIMESTRAL", "MENSUAL"];
+  const formaPago = datos.formaPago ?? "CONTADO";
+  const i = FORMAS.indexOf(formaPago);
+  const primaTotal = aNumero(planes[i]?.total);
+  if (!primaTotal) throw new ErrorCotizacion("No se pudo leer la prima de El Potosí.");
+  if (formaPago !== "CONTADO" && aNumero(planes[i].otros)) avisos.push(`Primer pago ${planes[i].primero} y ${Number(planes[i].recibos) - 1} pagos de ${planes[i].otros}.`);
+  const derecho = Number((planes[0].nombre.match(/GE\s*(\d+)/) || [])[1]) || null;
+
+  const coberturas = await page.evaluate(() => {
+    const out = [];
+    for (const tr of document.querySelectorAll("tr")) {
+      if (tr.classList.contains("hidden") || tr.querySelector("tr") || !tr.offsetParent) continue;
+      const pma = tr.querySelector("[id$='__PMA']");
+      if (!pma) continue;
+      const sel = tr.querySelector("[id$='__SumaAsegurada']");
+      const base = tr.querySelector("[id$='__SumaBaseOcupante']");
+      const ded = tr.querySelector("[id$='__Deducible']");
+      const suma = sel ? sel.options[sel.selectedIndex]?.text : base && Number(String(base.value).replace(/[^0-9.]/g, "")) > 0 ? base.value : tr.cells[3]?.innerText.trim();
+      out.push({ cobertura: tr.cells[1].innerText.trim(), sumaAsegurada: suma || null, deducible: ded ? `${ded.value} %` : null, prima: pma.value });
+    }
+    return out;
+  });
+  avisos.push("Precio de pantalla de El Potosí; la cotización no se guardó.");
+
+  return {
+    resultado: {
+      numeroCotizacion: null,
+      paquete: boton,
+      formaPago,
+      primaTotal,
+      primaNeta: null,
+      derechoPoliza: derecho,
+      iva: null,
+      bonificacion,
+      sumaAseguradaVehiculo: null,
+      otrasFormasPago: FORMAS.map((f, j) => ({ formaPago: f, primaTotal: aNumero(planes[j]?.total) })).filter((o) => o.formaPago !== formaPago && o.primaTotal > 0),
+      coberturas: coberturas.slice(0, 40).map((c) => ({ ...c, prima: aNumero(c.prima) })),
+      avisos: [`Vehículo en El Potosí: ${version} (clave ${clave}).`, ...avisos].slice(0, 10),
+    },
+  };
+}
+
+export default {
+  clave: "EL_POTOSI",
+  nombre: "El Potosí",
+  urlGuardia: PORTAL,
+  mantenerCadaMin: 10,
+  esperaCarga: 5000,
+  estaDentro,
+  async mantener(page) {
+    await page.goto(PORTAL, { waitUntil: "domcontentloaded", timeout: 60_000 }).catch(() => {});
+    await page.waitForTimeout(this.esperaCarga);
+    return estaDentro(page);
+  },
+  cotizar: { AUTOS: cotizarAutos },
+};

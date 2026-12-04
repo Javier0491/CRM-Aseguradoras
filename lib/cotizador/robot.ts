@@ -11,6 +11,7 @@ import {
   MAX_BYTES_PDF,
   MINUTOS_ABANDONO,
   type DatosCotizacionAuto,
+  type ReporteRobot,
   type ResultadoCotizacion,
 } from "@/lib/cotizador/reglas";
 import { db } from "@/lib/db";
@@ -40,6 +41,23 @@ export const ASEGURADORAS_ROBOT: Partial<Record<RamoCotizador, readonly string[]
 
 /** Todas las claves que el robot puede pedir en `?aseguradoras=`. */
 export const CLAVES_ROBOT = [...new Set(Object.values(ASEGURADORAS_ROBOT).flat())];
+
+/**
+ * Guarda qué portales tienen sesión en la oficina y responde qué aseguradoras tiene la agencia en
+ * «Robot» en Conexiones (en cualquier ramo): el robot solo vigila esas.
+ */
+export async function guardarReporteRobot(agenciaId: string, reporte: ReporteRobot): Promise<string[]> {
+  const agencia = await db.agencia.update({
+    where: { id: agenciaId },
+    data: { cotizadorPortales: reporte as unknown as Prisma.InputJsonValue },
+    select: { cotizadorCanales: true },
+  });
+  const config = leerConfigCanales(agencia.cotizadorCanales);
+  const enRobot = (Object.entries(ASEGURADORAS_ROBOT) as [RamoCotizador, readonly string[]][]).flatMap(([ramo, claves]) =>
+    claves.filter((k) => canalDe(k, ramo, config) === "ROBOT")
+  );
+  return [...new Set(enRobot)];
+}
 
 export type TrabajoRobot = {
   id: string;

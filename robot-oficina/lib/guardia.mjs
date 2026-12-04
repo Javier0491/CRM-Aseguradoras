@@ -103,6 +103,14 @@ export class Guardia {
       return this.cambiar(portal, "DENTRO");
     }
 
+    // Portales que se abren desde otro ya abierto (Zurich: «Seguro de Daños» del portal nuevo; GNP: el
+    // cotizador dentro de su marco). `reabrir` no escribe claves ni borra lo que alguien esté tecleando.
+    if (portal.reabrir && (await portal.reabrir(page).catch(() => false))) {
+      e.ultimoToque = Date.now();
+      registrar(`${portal.nombre}: se volvió a abrir desde su portal principal.`);
+      return this.cambiar(portal, "DENTRO");
+    }
+
     // Nivel 3: volver a entrar solo con las claves guardadas. Si alguien las volvió a guardar después
     // de un rechazo, se vuelve a intentar de inmediato.
     const fecha = fechaClaves(portal.clave);

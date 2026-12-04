@@ -4,6 +4,8 @@
 // decide pedir que se resuelva el captcha, el robot NO lo resuelve: avisa para que entre una persona.
 // La sesión expira por inactividad en menos de una hora (visto el 2026-11-17): se toca cada 10 min.
 
+import { cotizarAutos } from "./qualitas-autos.mjs";
+
 const BASE = "https://agentes360.qualitas.com.mx";
 const ID = "_com_liferay_login_web_portlet_LoginPortlet_";
 
@@ -93,5 +95,5 @@ export default {
     return { ok: false, motivo: "OTRO", mensaje: "Qualitas no terminó de entrar en 30 segundos." };
   },
 
-  cotizar: {},
+  cotizar: { AUTOS: cotizarAutos },
 };

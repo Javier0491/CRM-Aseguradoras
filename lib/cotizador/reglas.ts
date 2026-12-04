@@ -580,6 +580,57 @@ export const MINUTOS_ABANDONO = 20;
 /** Sin contacto del robot en este tiempo, la pantalla avisa que la computadora parece apagada. */
 export const MINUTOS_ROBOT_ACTIVO = 10;
 
+/** Cómo ve el robot cada portal: con sesión (DENTRO), sin ella (FUERA) o todavía sin revisar. */
+export const ESTADOS_PORTAL = ["DENTRO", "FUERA", "SIN_REVISAR"] as const;
+export type EstadoPortal = (typeof ESTADOS_PORTAL)[number];
+
+export type PortalRobot = {
+  aseguradora: string;
+  estado: EstadoPortal;
+  /** Desde cuándo está en ese estado (ISO). */
+  desde: string;
+  /** Por qué está fuera, si el robot lo sabe. */
+  mensaje: string | null;
+  /** Tiene claves guardadas en la oficina y puede volver a entrar solo. */
+  entraSola: boolean;
+};
+
+/** Lo que se guarda en la agencia cada vez que el robot reporta sus portales. */
+export type ReporteRobot = { version: string | null; reportadoAt: string; portales: PortalRobot[] };
+
+/**
+ * Revisa el reporte del robot (POST /api/cotizador/robot/estado): `{ version, portales: [...] }`.
+ * Se quedan solo las aseguradoras que conoce el CRM, una vez cada una; lo demás se descarta.
+ */
+export function validarReporteRobot(
+  cuerpo: unknown,
+  validas: readonly string[],
+  ahora = new Date()
+): { ok: true; valor: ReporteRobot } | { ok: false; error: string } {
+  const c = cuerpo as { version?: unknown; portales?: unknown } | null;
+  if (!c || typeof c !== "object" || !Array.isArray(c.portales)) return { ok: false, error: "Falta la lista de portales." };
+  if (c.portales.length > 50) return { ok: false, error: "Demasiados portales." };
+  const portales: PortalRobot[] = [];
+  for (const p of c.portales as Record<string, unknown>[]) {
+    const clave = typeof p?.aseguradora === "string" ? p.aseguradora.trim().toUpperCase() : "";
+    if (!validas.includes(clave) || portales.some((x) => x.aseguradora === clave)) continue;
+    const estado = ESTADOS_PORTAL.includes(p.estado as EstadoPortal) ? (p.estado as EstadoPortal) : "SIN_REVISAR";
+    const fecha = typeof p.desde === "string" ? new Date(p.desde) : null;
+    const desde = fecha && !Number.isNaN(fecha.getTime()) && fecha <= ahora ? fecha.toISOString() : ahora.toISOString();
+    const mensaje = typeof p.mensaje === "string" && p.mensaje.trim() ? p.mensaje.trim().slice(0, 300) : null;
+    portales.push({ aseguradora: clave, estado, desde, mensaje, entraSola: p.entraSola === true });
+  }
+  const version = typeof c.version === "string" && c.version.trim() ? c.version.trim().slice(0, 20) : null;
+  return { ok: true, valor: { version, reportadoAt: ahora.toISOString(), portales } };
+}
+
+/** Lee el reporte guardado en la agencia (null si no hay o no tiene la forma esperada). */
+export function leerReporteRobot(valor: unknown): ReporteRobot | null {
+  const r = valor as ReporteRobot | null;
+  if (!r || typeof r !== "object" || typeof r.reportadoAt !== "string" || !Array.isArray(r.portales)) return null;
+  return r;
+}
+
 /**
  * Tamaño máximo del PDF de la aseguradora. El robot lo manda en el cuerpo de la solicitud y Vercel
  * no acepta cuerpos de más de 4.5 MB; el de Qualitas pesa unos 20 KB.

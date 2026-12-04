@@ -27,7 +27,7 @@ export const ASEGURADORAS_GMM = {
   },
   PLAN_SEGURO: {
     nombre: "Plan Seguro",
-    portal: "https://cotizador.planseguro.com.mx/cotizador/holder",
+    portal: "https://oficina.planseguro.com.mx/",
     pideNombres: true,
   },
 } as const;

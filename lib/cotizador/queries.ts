@@ -5,7 +5,13 @@ import { connection } from "next/server";
 import type { UsuarioSesion } from "@/lib/auth/dal";
 import { leerConfigCanales, type ConfigCanales, type RamoCotizador } from "@/lib/cotizador/aseguradoras";
 import type { DatosCotizacionGMM } from "@/lib/cotizador/gmm";
-import type { DatosCotizacionAuto, ResultadoCotizacion } from "@/lib/cotizador/reglas";
+import {
+  leerReporteRobot,
+  MINUTOS_ROBOT_ACTIVO,
+  type DatosCotizacionAuto,
+  type PortalRobot,
+  type ResultadoCotizacion,
+} from "@/lib/cotizador/reglas";
 import { db } from "@/lib/db";
 import type { EstadoCotizacion } from "@/lib/generated/prisma/client";
 
@@ -83,6 +89,11 @@ export type EstadoRobot = {
   configurado: boolean;
   /** Minutos desde que el robot pidió trabajo por última vez (null = nunca). */
   minutosDesdeVisto: number | null;
+  /**
+   * Sesión de cada portal según el último reporte del robot, por clave de aseguradora. Vacío si el
+   * robot no ha reportado en los últimos MINUTOS_ROBOT_ACTIVO (apagado: no se sabe).
+   */
+  portales: Record<string, PortalRobot>;
 };
 
 /** ¿La agencia tiene llave del robot y hace cuánto pidió trabajo por última vez? */
@@ -90,11 +101,14 @@ export async function getEstadoRobot(agenciaId: string): Promise<EstadoRobot> {
   await connection();
   const a = await db.agencia.findUnique({
     where: { id: agenciaId },
-    select: { cotizadorTokenHash: true, cotizadorVistoAt: true },
+    select: { cotizadorTokenHash: true, cotizadorVistoAt: true, cotizadorPortales: true },
   });
   const visto = a?.cotizadorVistoAt;
+  const reporte = leerReporteRobot(a?.cotizadorPortales);
+  const vigente = reporte && Date.now() - new Date(reporte.reportadoAt).getTime() < MINUTOS_ROBOT_ACTIVO * 60_000;
   return {
     configurado: Boolean(a?.cotizadorTokenHash),
     minutosDesdeVisto: visto ? Math.max(0, Math.floor((Date.now() - visto.getTime()) / 60_000)) : null,
+    portales: vigente && a?.cotizadorTokenHash ? Object.fromEntries(reporte.portales.map((p) => [p.aseguradora, p])) : {},
   };
 }
