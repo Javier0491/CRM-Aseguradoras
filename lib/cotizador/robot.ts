@@ -13,6 +13,8 @@ import {
   type DatosCotizacionAuto,
   type ReporteRobot,
   type ResultadoCotizacion,
+  type SobreClaves,
+  validarSobreClaves,
 } from "@/lib/cotizador/reglas";
 import { db } from "@/lib/db";
 import type { Prisma } from "@/lib/generated/prisma/client";
@@ -42,11 +44,19 @@ export const ASEGURADORAS_ROBOT: Partial<Record<RamoCotizador, readonly string[]
 /** Todas las claves que el robot puede pedir en `?aseguradoras=`. */
 export const CLAVES_ROBOT = [...new Set(Object.values(ASEGURADORAS_ROBOT).flat())];
 
+/** Claves de un portal tal como se le entregan al robot: el sobre sigue cerrado (solo él lo abre). */
+export type ClavesParaRobot = { aseguradora: string; sobre: SobreClaves; actualizadaAt: string };
+
 /**
  * Guarda qué portales tienen sesión en la oficina y responde qué aseguradoras tiene la agencia en
- * «Robot» en Conexiones (en cualquier ramo): el robot solo vigila esas.
+ * «Robot» en Conexiones (en cualquier ramo): el robot solo vigila esas. Si el robot mandó su llave
+ * pública, también le entrega las claves que capturó el administrador cerradas con ESA llave (null si
+ * el robot es de una versión que no las sabe abrir).
  */
-export async function guardarReporteRobot(agenciaId: string, reporte: ReporteRobot): Promise<string[]> {
+export async function guardarReporteRobot(
+  agenciaId: string,
+  reporte: ReporteRobot
+): Promise<{ aseguradorasRobot: string[]; claves: ClavesParaRobot[] | null }> {
   const agencia = await db.agencia.update({
     where: { id: agenciaId },
     data: { cotizadorPortales: reporte as unknown as Prisma.InputJsonValue },
@@ -56,7 +66,19 @@ export async function guardarReporteRobot(agenciaId: string, reporte: ReporteRob
   const enRobot = (Object.entries(ASEGURADORAS_ROBOT) as [RamoCotizador, readonly string[]][]).flatMap(([ramo, claves]) =>
     claves.filter((k) => canalDe(k, ramo, config) === "ROBOT")
   );
-  return [...new Set(enRobot)];
+
+  let claves: ClavesParaRobot[] | null = null;
+  if (reporte.llavePublica) {
+    const filas = await db.clavePortal.findMany({
+      where: { agenciaId, huella: reporte.llavePublica.huella },
+      select: { aseguradora: true, sobre: true, updatedAt: true },
+    });
+    claves = filas.flatMap((f) => {
+      const sobre = validarSobreClaves(f.sobre);
+      return sobre ? [{ aseguradora: f.aseguradora, sobre, actualizadaAt: f.updatedAt.toISOString() }] : [];
+    });
+  }
+  return { aseguradorasRobot: [...new Set(enRobot)], claves };
 }
 
 export type TrabajoRobot = {

@@ -10,7 +10,7 @@ import { RamoPendiente, ramoDeParametro, SelectorRamo } from "@/components/cotiz
 import { EncabezadoModulo } from "@/components/layout/encabezado-modulo";
 import { esAdmin, requireUsuarioCrm } from "@/lib/auth/dal";
 import { aseguradorasDelRamo, RAMOS_CON_FORMULARIO } from "@/lib/cotizador/aseguradoras";
-import { getConfigCanales, getEstadoRobot, getSolicitudes } from "@/lib/cotizador/queries";
+import { getClavesPortal, getConfigCanales, getEstadoRobot, getSolicitudes } from "@/lib/cotizador/queries";
 import { hoyISO } from "@/lib/format";
 
 export const metadata: Metadata = {
@@ -27,6 +27,9 @@ export default async function MulticotizadorPage({ searchParams }: PageProps<"/c
   const [solicitudes, estado] = conFormulario
     ? await Promise.all([getSolicitudes(user, ramo), getEstadoRobot(user.agenciaId)])
     : [[], null];
+  // «Claves» de cada portal en Conexiones: solo el administrador las ve (nunca los valores).
+  const robot = estado ?? (admin ? await getEstadoRobot(user.agenciaId) : null);
+  const claves = admin ? await getClavesPortal(user.agenciaId, robot?.llavePublica?.huella ?? null) : {};
 
   return (
     <>
@@ -51,7 +54,15 @@ export default async function MulticotizadorPage({ searchParams }: PageProps<"/c
       ) : (
         <RamoPendiente ramo={ramo} />
       )}
-      <ConexionesAseguradoras ramo={ramo} aseguradoras={aseguradoras} esAdmin={admin} sesiones={estado?.portales ?? {}} />
+      <ConexionesAseguradoras
+        ramo={ramo}
+        aseguradoras={aseguradoras}
+        esAdmin={admin}
+        sesiones={estado?.portales ?? {}}
+        llavePublica={admin ? (robot?.llavePublica ?? null) : null}
+        camposClave={admin ? (robot?.camposClave ?? {}) : {}}
+        claves={claves}
+      />
     </>
   );
 }

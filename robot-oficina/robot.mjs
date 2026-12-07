@@ -6,7 +6,9 @@
 //   1. Nivel 1: guarda las cookies de sesión cifradas, para que reiniciar no cierre las sesiones.
 //   2. Nivel 2: la guardia recarga cada portal antes de que cierre por inactividad.
 //   3. Nivel 3: si una sesión se cae, entra solo con las claves guardadas en esta computadora; si no
-//      puede (captcha, código por SMS), avisa en Windows y en el CRM.
+//      puede (captcha, código por SMS), avisa en Windows y en el CRM. Las claves las captura el
+//      administrador en ZenSecure (cerradas con la llave de este robot, lib/sobre.mjs) o se guardan
+//      aquí con «Guardar claves de un portal».
 //
 // Mientras tanto pide al CRM las cotizaciones pendientes de los portales con sesión, las cotiza con
 // pasos fijos (Playwright) y devuelve el precio. Solo cotiza: nunca emite, paga ni envía nada.
@@ -34,6 +36,24 @@ import { Guardia } from "./lib/guardia.mjs";
 import { LlaveInvalida, devolver, pedirTrabajo, probarLlave, reportarEstado, subirPdf } from "./lib/crm.mjs";
 import { ErrorCotizacion, SesionCerrada, anularAlertas, esperar } from "./lib/pagina.mjs";
 import { PORTALES, porClave } from "./portales/index.mjs";
+import { llaveDelRobot } from "./lib/sobre.mjs";
+import { sincronizarClaves } from "./lib/claves-crm.mjs";
+
+/**
+ * Lo que va en cada reporte además de los portales: la llave pública del robot y lo que pide la entrada
+ * de cada portal que sabe abrir solo, para que el administrador capture las claves en ZenSecure.
+ */
+function datosParaClaves() {
+  try {
+    const camposClave = Object.fromEntries(
+      PORTALES.filter((p) => (p.entrar || p.prellenar) && p.camposClave?.length).map((p) => [p.clave, p.camposClave])
+    );
+    return { llavePublica: llaveDelRobot().publica, camposClave };
+  } catch (e) {
+    registrar("No se pudo preparar la llave para las claves de ZenSecure:", e instanceof Error ? e.message : e);
+    return {};
+  }
+}
 
 let apagando = false;
 
@@ -133,6 +153,8 @@ async function principal() {
 
   let portales = PORTALES;
   const guardia = new Guardia(context, portales);
+  const extraReporte = datosParaClaves();
+  if (extraReporte.llavePublica) registrar(`Llave para las claves de ZenSecure lista (huella ${extraReporte.llavePublica.huella.slice(0, 8)}…).`);
 
   const apagar = async () => {
     if (apagando) return;
@@ -172,8 +194,11 @@ async function principal() {
         ultimasCookies = Date.now();
       }
       if (ahora - ultimoReporte >= TIEMPOS.reportarEstado * 1000) {
-        const enRobot = await reportarEstado(guardia.resumen());
+        const respuesta = await reportarEstado(guardia.resumen(), extraReporte);
         ultimoReporte = Date.now();
+        // Claves que el administrador capturó (o quitó) en ZenSecure.
+        if (respuesta?.claves) sincronizarClaves(respuesta.claves);
+        const enRobot = respuesta?.aseguradorasRobot ?? null;
         // Si el CRM dice qué aseguradoras tiene la agencia en «Robot», solo se vigilan esas.
         if (enRobot) {
           const nuevos = PORTALES.filter((p) => enRobot.includes(p.clave));

@@ -3,9 +3,10 @@ import { validarReporteRobot } from "@/lib/cotizador/reglas";
 
 // El robot de la oficina reporta aquí, cada 2 minutos, qué portales tienen la sesión abierta:
 // POST /api/cotizador/robot/estado con `{ version, portales: [{ aseguradora, estado, desde,
-// mensaje, entraSola }] }`. Se muestra en Multicotizador → Conexiones. Responde las aseguradoras
-// que la agencia tiene en «Robot», para que el robot vigile solo esas. Misma llave que
-// /api/cotizador/robot.
+// mensaje, entraSola }], llavePublica?, camposClave? }`. Se muestra en Multicotizador → Conexiones.
+// Responde las aseguradoras que la agencia tiene en «Robot», para que el robot vigile solo esas, y las
+// claves de los portales que capturó el administrador, cerradas con la llave pública del robot (el CRM
+// no las puede abrir). Misma llave que /api/cotizador/robot.
 
 const respuesta = (cuerpo: Record<string, unknown>, status = 200) =>
   Response.json(cuerpo, { status, headers: { "Cache-Control": "no-store" } });
@@ -24,8 +25,8 @@ export async function POST(request: Request) {
   if (!v.ok) return respuesta({ ok: false, error: v.error }, 422);
 
   try {
-    const aseguradorasRobot = await guardarReporteRobot(agenciaId, v.valor);
-    return respuesta({ ok: true, aseguradorasRobot });
+    const { aseguradorasRobot, claves } = await guardarReporteRobot(agenciaId, v.valor);
+    return respuesta({ ok: true, aseguradorasRobot, ...(claves ? { claves } : {}) });
   } catch (e) {
     console.error("[cotizador/robot/estado]", e instanceof Error ? e.message : e);
     return respuesta({ ok: false, error: "No se pudo guardar el estado." }, 500);

@@ -584,7 +584,7 @@ export const MINUTOS_ROBOT_ACTIVO = 10;
  * Versión del robot de oficina que se descarga en Multicotizador. Debe ser la misma que VERSION en
  * robot-oficina/lib/config.mjs (lo revisa una prueba). Al cambiarla, armar y subir el .zip (scripts/subir-robot.ts).
  */
-export const VERSION_ROBOT = "1.1.0";
+export const VERSION_ROBOT = "1.2.0";
 /** Dónde está el .zip del robot en el almacenamiento (una clave por versión: nunca se sobrescribe). */
 export const CLAVE_ZIP_ROBOT = `robot/ZenSecure-Robot-${VERSION_ROBOT}.zip`;
 
@@ -603,8 +603,86 @@ export type PortalRobot = {
   entraSola: boolean;
 };
 
+/**
+ * Llave pública del robot (RSA-OAEP con SHA-256, en JWK) con la que el navegador del administrador cierra
+ * las claves de los portales. La privada vive solo en la computadora del robot. `huella` la identifica.
+ */
+export type LlavePublicaRobot = { jwk: { kty: "RSA"; n: string; e: string }; huella: string };
+
+/** Un dato que pide la pantalla de entrada de un portal (lo dice el robot, que es quien entra). */
+export type CampoClave = { clave: string; etiqueta: string; secreta?: boolean; opcional?: boolean; opciones?: string[] };
+
+/**
+ * Claves de un portal cerradas en el navegador (lib/cotizador/sobre-claves.ts): los valores van en JSON
+ * cifrado con AES-256-GCM (`d`, con su `iv`) y la llave AES va cerrada con la llave pública del robot (`k`).
+ * Todo en base64url. Los datos adicionales autenticados son `aadClaves(aseguradora, huella)`, así un sobre
+ * no se puede pasar de un portal a otro.
+ */
+export type SobreClaves = { v: 1; huella: string; k: string; iv: string; d: string };
+
+/** Datos autenticados del AES-GCM del sobre. El robot (robot-oficina/lib/sobre.mjs) usa el mismo texto. */
+export const aadClaves = (aseguradora: string, huella: string) => `zensecure-claves|${aseguradora}|${huella}`;
+
 /** Lo que se guarda en la agencia cada vez que el robot reporta sus portales. */
-export type ReporteRobot = { version: string | null; reportadoAt: string; portales: PortalRobot[] };
+export type ReporteRobot = {
+  version: string | null;
+  reportadoAt: string;
+  portales: PortalRobot[];
+  /** Desde la versión 1.2.0: para que el administrador capture claves en Conexiones. */
+  llavePublica?: LlavePublicaRobot | null;
+  /** Qué pide la entrada de cada portal que el robot sabe abrir solo, por clave de aseguradora. */
+  camposClave?: Record<string, CampoClave[]>;
+};
+
+const B64URL = /^[A-Za-z0-9_-]+$/;
+
+/** Revisa la llave pública que manda el robot (RSA de 2048 a 4096 bits). Null si no sirve. */
+export function validarLlavePublica(x: unknown): LlavePublicaRobot | null {
+  const l = x as { jwk?: { kty?: unknown; n?: unknown; e?: unknown }; huella?: unknown } | null;
+  const j = l?.jwk;
+  if (!j || j.kty !== "RSA" || typeof j.n !== "string" || typeof j.e !== "string") return null;
+  if (!B64URL.test(j.n) || j.n.length < 340 || j.n.length > 690 || !B64URL.test(j.e) || j.e.length > 8) return null;
+  if (typeof l?.huella !== "string" || !/^[A-Za-z0-9_-]{16,64}$/.test(l.huella)) return null;
+  return { jwk: { kty: "RSA", n: j.n, e: j.e }, huella: l.huella };
+}
+
+/** Revisa los campos de entrada que reporta el robot; solo de aseguradoras conocidas. */
+export function validarCamposClave(x: unknown, validas: readonly string[]): Record<string, CampoClave[]> {
+  const salida: Record<string, CampoClave[]> = {};
+  if (!x || typeof x !== "object" || Array.isArray(x)) return salida;
+  for (const [aseguradora, lista] of Object.entries(x as Record<string, unknown>)) {
+    if (!validas.includes(aseguradora) || !Array.isArray(lista) || lista.length === 0 || lista.length > 6) continue;
+    const campos: CampoClave[] = [];
+    for (const c of lista as Record<string, unknown>[]) {
+      if (typeof c?.clave !== "string" || !/^[a-z][a-zA-Z]{0,19}$/.test(c.clave)) continue;
+      if (typeof c.etiqueta !== "string" || !c.etiqueta.trim() || campos.some((x) => x.clave === c.clave)) continue;
+      const campo: CampoClave = { clave: c.clave, etiqueta: c.etiqueta.trim().slice(0, 60) };
+      if (c.secreta === true) campo.secreta = true;
+      if (c.opcional === true) campo.opcional = true;
+      if (Array.isArray(c.opciones)) {
+        const opciones = c.opciones
+          .filter((o): o is string => typeof o === "string" && o.trim() !== "")
+          .map((o) => o.trim().slice(0, 30));
+        if (opciones.length) campo.opciones = opciones.slice(0, 5);
+      }
+      campos.push(campo);
+    }
+    if (campos.length) salida[aseguradora] = campos;
+  }
+  return salida;
+}
+
+/** Revisa un sobre de claves que manda el navegador. Null si no tiene la forma esperada. */
+export function validarSobreClaves(x: unknown): SobreClaves | null {
+  const s = x as Record<string, unknown> | null;
+  if (!s || typeof s !== "object" || s.v !== 1) return null;
+  const limites = { huella: 64, k: 1024, iv: 24, d: 4096 } as const;
+  for (const [campo, max] of Object.entries(limites)) {
+    const valor = s[campo];
+    if (typeof valor !== "string" || !B64URL.test(valor) || valor.length > max) return null;
+  }
+  return { v: 1, huella: s.huella as string, k: s.k as string, iv: s.iv as string, d: s.d as string };
+}
 
 /**
  * Revisa el reporte del robot (POST /api/cotizador/robot/estado): `{ version, portales: [...] }`.
@@ -615,7 +693,7 @@ export function validarReporteRobot(
   validas: readonly string[],
   ahora = new Date()
 ): { ok: true; valor: ReporteRobot } | { ok: false; error: string } {
-  const c = cuerpo as { version?: unknown; portales?: unknown } | null;
+  const c = cuerpo as { version?: unknown; portales?: unknown; llavePublica?: unknown; camposClave?: unknown } | null;
   if (!c || typeof c !== "object" || !Array.isArray(c.portales)) return { ok: false, error: "Falta la lista de portales." };
   if (c.portales.length > 50) return { ok: false, error: "Demasiados portales." };
   const portales: PortalRobot[] = [];
@@ -629,7 +707,13 @@ export function validarReporteRobot(
     portales.push({ aseguradora: clave, estado, desde, mensaje, entraSola: p.entraSola === true });
   }
   const version = typeof c.version === "string" && c.version.trim() ? c.version.trim().slice(0, 20) : null;
-  return { ok: true, valor: { version, reportadoAt: ahora.toISOString(), portales } };
+  const valor: ReporteRobot = { version, reportadoAt: ahora.toISOString(), portales };
+  const llavePublica = validarLlavePublica(c.llavePublica);
+  if (llavePublica) {
+    valor.llavePublica = llavePublica;
+    valor.camposClave = validarCamposClave(c.camposClave, validas);
+  }
+  return { ok: true, valor };
 }
 
 /** Lee el reporte guardado en la agencia (null si no hay o no tiene la forma esperada). */

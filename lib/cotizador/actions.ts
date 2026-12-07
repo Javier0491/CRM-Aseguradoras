@@ -14,7 +14,8 @@ import {
 } from "@/lib/cotizador/aseguradoras";
 import { generarLlave, hashLlave } from "@/lib/cotizador/llave";
 import { ASEGURADORAS_GMM, validarDatosGMM } from "@/lib/cotizador/gmm";
-import { validarAseguradoras, validarDatosCotizacion } from "@/lib/cotizador/reglas";
+import { leerReporteRobot, validarAseguradoras, validarDatosCotizacion, validarSobreClaves } from "@/lib/cotizador/reglas";
+import { CLAVES_ROBOT } from "@/lib/cotizador/robot";
 import { db } from "@/lib/db";
 import type { Prisma } from "@/lib/generated/prisma/client";
 
@@ -177,6 +178,72 @@ export async function revocarLlaveRobot(): Promise<Resultado> {
     await registrarBitacora(
       admin,
       { accion: "cotizador.llave", entidad: "agencia", entidadId: admin.agenciaId, descripcion: "Revocó la llave del robot cotizador" },
+      tx
+    );
+  });
+  revalidatePath("/cotizador");
+  return { ok: true };
+}
+
+/**
+ * Conexiones (solo ADMIN): guarda las claves de un portal para que el robot entre solo. Llegan ya
+ * CERRADAS por el navegador con la llave pública del robot (lib/cotizador/sobre-claves.ts): el servidor
+ * no las puede leer, solo revisa la forma del sobre y que sea para la llave actual del robot. Exige que el
+ * administrador acepte que el robot las use solo para cotizar.
+ */
+export async function guardarClavesPortal(aseguradora: unknown, sobre: unknown, autorizo: unknown): Promise<Resultado> {
+  const admin = await getAdmin();
+  if (!admin) return { ok: false, error: "Solo un administrador puede guardar las claves de los portales." };
+  if (typeof aseguradora !== "string" || !CLAVES_ROBOT.includes(aseguradora)) return { ok: false, error: "Aseguradora desconocida." };
+  if (autorizo !== true) return { ok: false, error: "Falta aceptar que el robot use estas claves solo para cotizar." };
+  const s = validarSobreClaves(sobre);
+  if (!s) return { ok: false, error: "Las claves no llegaron bien cerradas. Intenta de nuevo." };
+
+  const agencia = await db.agencia.findUnique({ where: { id: admin.agenciaId }, select: { cotizadorPortales: true } });
+  const reporte = leerReporteRobot(agencia?.cotizadorPortales);
+  if (!reporte?.llavePublica) return { ok: false, error: "Prende el robot (versión 1.2.0 o más nueva) para poder guardar claves." };
+  if (s.huella !== reporte.llavePublica.huella) {
+    return { ok: false, error: "El robot cambió de llave mientras escribías. Recarga la página y vuelve a capturarlas." };
+  }
+  if (!reporte.camposClave?.[aseguradora]) return { ok: false, error: "El robot todavía no sabe entrar solo a este portal." };
+
+  await db.$transaction(async (tx) => {
+    await tx.clavePortal.upsert({
+      where: { agenciaId_aseguradora: { agenciaId: admin.agenciaId, aseguradora } },
+      create: { agenciaId: admin.agenciaId, aseguradora, sobre: s, huella: s.huella, guardadaPorId: admin.id },
+      update: { sobre: s, huella: s.huella, guardadaPorId: admin.id },
+    });
+    await registrarBitacora(
+      admin,
+      {
+        accion: "cotizador.claves",
+        entidad: "agencia",
+        entidadId: admin.agenciaId,
+        descripcion: `Multicotizador: guardó las claves del robot para ${nombreAseguradora(aseguradora)} y aceptó que se usen solo para cotizar`,
+      },
+      tx
+    );
+  });
+  revalidatePath("/cotizador");
+  return { ok: true };
+}
+
+/** Conexiones (solo ADMIN): borra las claves de un portal. El robot también las borra en su siguiente reporte. */
+export async function borrarClavesPortal(aseguradora: unknown): Promise<Resultado> {
+  const admin = await getAdmin();
+  if (!admin) return { ok: false, error: "Solo un administrador puede borrar las claves de los portales." };
+  if (typeof aseguradora !== "string" || !CLAVES_ROBOT.includes(aseguradora)) return { ok: false, error: "Aseguradora desconocida." };
+  await db.$transaction(async (tx) => {
+    const { count } = await tx.clavePortal.deleteMany({ where: { agenciaId: admin.agenciaId, aseguradora } });
+    if (count === 0) return;
+    await registrarBitacora(
+      admin,
+      {
+        accion: "cotizador.claves",
+        entidad: "agencia",
+        entidadId: admin.agenciaId,
+        descripcion: `Multicotizador: borró las claves del robot para ${nombreAseguradora(aseguradora)}`,
+      },
       tx
     );
   });

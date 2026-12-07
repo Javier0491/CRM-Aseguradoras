@@ -160,6 +160,7 @@ model Agencia {
   suscripcionesPush     SuscripcionPush[]
   usoOcr                UsoOcr[]
   solicitudesCotizacion SolicitudCotizacion[]
+  clavesPortal          ClavePortal[]
 
   @@map("agencias")
 }
@@ -231,6 +232,7 @@ model Usuario {
   lecturasMensajes      ConversacionLectura[]
   suscripcionesPush     SuscripcionPush[]
   solicitudesCotizacion SolicitudCotizacion[]
+  clavesPortal          ClavePortal[]
 
   @@index([agenciaId])
   @@map("usuarios")
@@ -290,13 +292,13 @@ model Aseguradora {
   // Reglas de cobranza de la aseguradora (Aseguradoras → Reglas de cobranza).
   // false (p. ej. Quálitas): su cobranza usa el número de póliza completo, no una póliza vigor.
   // La captura no pide el campo y la conciliación cruza solo por número impreso.
-  usaPolizaVigor          Boolean @default(true) @map("usa_poliza_vigor")
+  usaPolizaVigor          Boolean  @default(true) @map("usa_poliza_vigor")
   // true (p. ej. Quálitas): el estado de cuenta repite renglones; del mismo recibo de la misma
   // póliza (p. ej. "1/12") solo cuenta el primero.
-  ignoraRecibosDuplicados Boolean @default(false) @map("ignora_recibos_duplicados")
+  ignoraRecibosDuplicados Boolean  @default(false) @map("ignora_recibos_duplicados")
   // Días después del vencimiento de un recibo en que aún se puede pagar sin que se cancele la
   // póliza (p. ej. MetLife 30, Quálitas 0). Pasado ese plazo el recibo está en riesgo.
-  diasGracia              Int     @default(0) @map("dias_gracia")
+  diasGracia              Int      @default(0) @map("dias_gracia")
   // Claves de agente que la agencia concilia (p. ej. ["13219", "12959"]): el estado de cuenta de
   // la promotoría trae a todos sus agentes y los demás renglones no se cruzan. Vacía = todos.
   clavesAgente            String[] @default([]) @map("claves_agente")
@@ -921,4 +923,30 @@ model SolicitudCotizacion {
   @@index([agenciaId, grupoId])
   @@index([agenciaId, ramo, createdAt])
   @@map("solicitudes_cotizacion")
+}
+
+// Claves de un portal de aseguradora para que el robot cotizador entre solo. El administrador de la
+// agencia las escribe en Multicotizador → Conexiones y su navegador las cierra con la llave pública del
+// robot (RSA-OAEP + AES-GCM, lib/cotizador/sobre-claves.ts) ANTES de enviarlas: aquí solo se guarda el
+// sobre cerrado, que únicamente puede abrir la computadora del robot. Nunca se devuelven al navegador.
+model ClavePortal {
+  id            String   @id @default(cuid())
+  // Agencia dueña del registro: toda consulta y escritura debe llevarla explícitamente.
+  agenciaId     String   @map("agencia_id") @db.Uuid
+  agencia       Agencia  @relation(fields: [agenciaId], references: [id], onDelete: Cascade)
+  // Clave de la aseguradora (p. ej. "MAPFRE"); una por portal, sirve para todos los ramos.
+  aseguradora   String
+  // SobreClaves cerrado: { v, huella, k, iv, d } (lib/cotizador/reglas.ts).
+  sobre         Json
+  // Huella de la llave pública del robot con que se cerró: si el robot cambia de llave, hay que volver a capturarlas.
+  huella        String
+  // Quién las capturó y aceptó que el robot las use solo para cotizar.
+  guardadaPorId String?  @map("guardada_por_id")
+  guardadaPor   Usuario? @relation(fields: [guardadaPorId], references: [id], onDelete: SetNull)
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  @@unique([agenciaId, aseguradora])
+  @@index([guardadaPorId])
+  @@map("claves_portal")
 }

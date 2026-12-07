@@ -43,6 +43,7 @@ export const ACCIONES_BITACORA = {
   "avisos.configurar": "Configuró avisos automáticos",
   "cotizador.llave": "Generó o revocó la llave del robot cotizador",
   "cotizador.conexion": "Cambió la conexión de una aseguradora en el multicotizador",
+  "cotizador.claves": "Guardó o borró las claves de un portal para el robot cotizador",
 } as const;
 export type AccionBitacora = keyof typeof ACCIONES_BITACORA;
 

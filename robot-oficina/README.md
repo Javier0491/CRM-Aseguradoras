@@ -55,6 +55,16 @@ El paquete trae un LEEME.txt con estos pasos para la oficina.
 `npm install` y `npm start` en esta carpeta (Node 20 o más nuevo); claves con
 `npm run claves -- guardar QUALITAS`. Ctrl+C lo apaga guardando las sesiones.
 
+## Claves capturadas en ZenSecure (1.2.0)
+
+El robot crea una llave RSA-3072 la primera vez (`lib/sobre.mjs`, guardada con DPAPI en
+`llave-claves.dat`) y manda la parte pública en cada reporte, junto con lo que pide la entrada de cada
+portal. El administrador captura usuario y contraseña en Conexiones → «Claves»: el navegador las cierra
+(AES-256-GCM, llave envuelta con RSA-OAEP-256) y el CRM guarda solo el sobre en `claves_portal`. El
+robot las recibe en `/estado`, las abre y las guarda como las suyas (`lib/claves-crm.mjs`); si el
+administrador las borra, el robot también. Respaldo de la llave: `npm run claves -- respaldo` y
+`restaurar <archivo>` (frase + scrypt). Sin la llave nadie, ni ZenSecure, puede leer las claves.
+
 ## Portales
 
 | Portal | Sesión (niveles 1-3) | Cotiza |

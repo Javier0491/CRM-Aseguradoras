@@ -80,6 +80,18 @@ writeFileSync(
   ])
 );
 writeFileSync(
+  join(CARPETA, "Respaldar llave del robot.bat"),
+  bat([
+    "@echo off",
+    "chcp 65001 >nul",
+    "title Respaldo de la llave - Robot ZenSecure",
+    'cd /d "%~dp0app"',
+    '"%~dp0node\\node.exe" claves.mjs respaldo',
+    "echo.",
+    "pause",
+  ])
+);
+writeFileSync(
   join(CARPETA, "LEEME.txt"),
   `\uFEFFROBOT COTIZADOR DE ZENSECURE ${VERSION}
 ==================================
@@ -107,9 +119,16 @@ DÍA A DÍA
 - Para prenderlo: doble clic en «Iniciar robot». Las sesiones se guardan al apagar.
 - Si un portal cierra la sesión, en Conexiones sale «sin sesión»: vuelve a entrar en el Chrome del robot.
 
-OPCIONAL: QUE EL ROBOT ENTRE SOLO
-Doble clic en «Guardar claves de un portal» y escribe el portal (por ejemplo QUALITAS o MAPFRE). La
-contraseña queda cifrada en esta computadora para este usuario de Windows y nunca se envía a ZenSecure.
+QUE EL ROBOT ENTRE SOLO
+Lo normal: el administrador de la promotoría entra a ZenSecure → Multicotizador → Conexiones y en cada
+aseguradora en «Robot» da clic en «Claves». Se cierran con candado en su navegador; solo este robot las
+puede abrir, y las recibe en unos 2 minutos. Otra forma: doble clic en «Guardar claves de un portal» aquí.
+
+RESPALDO DE LA LLAVE (hazlo una vez)
+Doble clic en «Respaldar llave del robot» y elige una frase. Guarda el archivo en una USB y la frase en
+otro lado. Si esta computadora se descompone, con ese respaldo el robot nuevo abre las mismas claves
+(npm run claves -- restaurar <archivo>); sin él, el administrador tiene que volver a capturarlas.
+
 El Potosí pide «No soy un robot»: ahí el robot deja usuario y contraseña escritos en su pestaña y avisa
 «falta un clic»; solo marca la casilla y da ENTRAR. El robot no resuelve captchas ni escribe códigos de
 verificación: si un portal los pide, avisa y hay que entrar a mano.

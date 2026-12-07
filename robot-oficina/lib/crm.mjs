@@ -2,7 +2,8 @@
 //   GET  /api/cotizador/robot?aseguradoras=…   → siguiente solicitud (o null)
 //   POST /api/cotizador/robot                  → { id, resultado } o { id, error }
 //   POST /api/cotizador/robot/pdf?id=…         → PDF oficial de la aseguradora
-//   POST /api/cotizador/robot/estado           → qué portales tienen sesión en esta oficina
+//   POST /api/cotizador/robot/estado           → qué portales tienen sesión en esta oficina; responde qué
+//                                                 aseguradoras vigilar y las claves que capturó el administrador
 // La llave viaja solo en el encabezado Authorization; nunca en la URL ni en la bitácora.
 
 import { leerLlave, urlCrm, VERSION } from "./config.mjs";
@@ -68,18 +69,22 @@ export async function subirPdf(id, bytes) {
 
 /**
  * Le dice al CRM qué portales tienen sesión, para que la oficina lo vea en Multicotizador →
- * Conexiones. Responde con las aseguradoras que la agencia tiene en «Robot» (o null si el CRM
- * todavía no tiene este servicio).
+ * Conexiones. `extra` lleva la llave pública del robot y lo que pide la entrada de cada portal, para que
+ * el administrador capture claves ahí. Responde { aseguradorasRobot, claves } (cada uno null si el CRM no
+ * lo manda) o null si no respondió.
  */
-export async function reportarEstado(portales) {
+export async function reportarEstado(portales, extra = {}) {
   try {
     const { status, cuerpo } = await llamar("/api/cotizador/robot/estado", {
       method: "POST",
       headers: encabezados({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ version: VERSION, portales }),
+      body: JSON.stringify({ version: VERSION, portales, ...extra }),
     });
     if (status !== 200 || !cuerpo?.ok) return null;
-    return Array.isArray(cuerpo.aseguradorasRobot) ? cuerpo.aseguradorasRobot : null;
+    return {
+      aseguradorasRobot: Array.isArray(cuerpo.aseguradorasRobot) ? cuerpo.aseguradorasRobot : null,
+      claves: Array.isArray(cuerpo.claves) ? cuerpo.claves : null,
+    };
   } catch (e) {
     if (e instanceof LlaveInvalida) throw e;
     return null;

@@ -6,7 +6,9 @@ import { toast } from "sonner";
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { cambiarCanalCotizador } from "@/lib/cotizador/actions";
-import type { PortalRobot } from "@/lib/cotizador/reglas";
+import type { CampoClave, LlavePublicaRobot, PortalRobot } from "@/lib/cotizador/reglas";
+import type { ClavesGuardadas } from "@/lib/cotizador/queries";
+import { ClavesPortal } from "@/components/cotizador/claves-portal";
 import { ETIQUETA_RAMO, type AseguradoraDelRamo, type EleccionCanal, type RamoCotizador } from "@/lib/cotizador/aseguradoras";
 import { cn } from "@/lib/utils";
 
@@ -45,12 +47,19 @@ export function ConexionesAseguradoras({
   aseguradoras,
   esAdmin,
   sesiones = {},
+  llavePublica = null,
+  camposClave = {},
+  claves = {},
 }: {
   ramo: RamoCotizador;
   aseguradoras: AseguradoraDelRamo[];
   esAdmin: boolean;
   /** Último reporte del robot por clave de aseguradora (vacío si está apagado). */
   sesiones?: Record<string, PortalRobot>;
+  /** Para «Claves» (solo admin): llave pública del robot, qué pide cada portal y qué claves hay guardadas. */
+  llavePublica?: LlavePublicaRobot | null;
+  camposClave?: Record<string, CampoClave[]>;
+  claves?: Record<string, ClavesGuardadas>;
 }) {
   const [ocupada, setOcupada] = React.useState<string | null>(null);
   const activas = aseguradoras.filter((a) => a.canal !== null).length;
@@ -102,6 +111,15 @@ export function ConexionesAseguradoras({
                 </div>
                 <div className="flex shrink-0 items-center gap-1" role="radiogroup" aria-label={`Conexión de ${a.nombre}`}>
                   {ocupada === a.clave && <Loader2 className="size-3.5 animate-spin text-muted-foreground" />}
+                  {esAdmin && a.canal === "ROBOT" && (
+                    <ClavesPortal
+                      aseguradora={a.clave}
+                      nombre={a.nombre}
+                      campos={camposClave[a.clave] ?? []}
+                      llavePublica={llavePublica}
+                      guardadas={claves[a.clave] ?? null}
+                    />
+                  )}
                   {OPCIONES.map((o) => {
                     const disponible = o.valor === "APAGADO" ? !sinCanal : a.disponibles.includes(o.valor);
                     const elegida = actual === o.valor;
