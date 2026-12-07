@@ -16,6 +16,7 @@
 //    pantalla, sin folio ni PDF. Nunca «Guardar» ni «Emitir».
 
 import { ErrorCotizacion, SesionCerrada, aNumero, edad, esperar, mejorOpcion, normalizar } from "../lib/pagina.mjs";
+import { camposUsuario, entrarConFormulario } from "../lib/entrada.mjs";
 import { elegirMarca, elegirTipo } from "../lib/vehiculo.mjs";
 
 const PORTAL = "https://www.zurich.com.mx/PortalAgentes";
@@ -422,6 +423,16 @@ export default {
     return abrirDesdePortalNuevo(page, { navegar: enViejo });
   },
 
-  // Sin `entrar`: el portal nuevo de Zurich lo abre una persona (nunca se guardan sus claves aquí).
+  // Nivel 3: entra al portal nuevo (miportal) y desde ahí abre el Portal de Agentes.
+  camposClave: camposUsuario("Usuario del Portal de Agente"),
+  entrar(page, claves) {
+    return entrarConFormulario(page, this, claves, {
+      urlEntrada: NUEVO,
+      usuario: (p) => p.locator("input[name=username]"),
+      contrasena: (p) => p.locator("input[name=password]"),
+      boton: (p) => p.locator("button[type=submit]", { hasText: "Iniciar sesión" }),
+      despues: (p) => abrirDesdePortalNuevo(p),
+    });
+  },
   cotizar: { AUTOS: cotizarAutos },
 };

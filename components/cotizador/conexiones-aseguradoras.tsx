@@ -22,7 +22,11 @@ function sesionDelPortal(p: PortalRobot | undefined): { texto: string; color: st
   if (p.estado === "DENTRO") return { texto: "sesión abierta", color: "bg-success" };
   if (p.estado === "SIN_REVISAR") return { texto: "revisando la sesión", color: "bg-muted-foreground" };
   return {
-    texto: p.entraSola ? "sin sesión: el robot intenta entrar" : "sin sesión: entra al portal en la computadora del robot",
+    texto: p.entraSola
+      ? "sin sesión: el robot intenta entrar"
+      : /solo falta marcar/i.test(p.mensaje ?? "")
+        ? "sin sesión: falta un clic en la computadora del robot"
+        : "sin sesión: entra al portal en la computadora del robot",
     color: "bg-warning",
     detalle: p.mensaje ?? undefined,
   };

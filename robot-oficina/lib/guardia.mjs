@@ -7,8 +7,9 @@
 //    no cierre la sesión por inactividad (nivel 2). Si al recargar ya no está dentro, pasa a FUERA.
 //  - FUERA: si hay claves guardadas, intenta entrar sola (nivel 3), a lo más una vez cada
 //    `MIN_ENTRE_INTENTOS`; si el portal dice que la clave está mal, deja de intentar para no bloquear
-//    la cuenta. Si no puede (sin claves, captcha, código por SMS…) avisa en Windows y en el CRM, y
-//    espera a que una persona entre en esa misma pestaña. No recarga la pestaña mientras está FUERA,
+//    la cuenta; si pide un código de verificación, deja de intentar hasta que alguien entre a mano (para
+//    no mandarle códigos al cliente cada media hora). Si no puede (sin claves, captcha, código…) avisa en
+//    Windows y en el CRM, y espera a que una persona entre en esa misma pestaña. No recarga la pestaña mientras está FUERA,
 //    para no borrarle lo que esté escribiendo.
 
 import { avisarWindows, olvidarAviso, registrar } from "./avisos.mjs";
@@ -21,8 +22,8 @@ export class Guardia {
   constructor(context, portales) {
     this.context = context;
     this.portales = portales;
-    /** clave → { estado, desde, mensaje, ultimoToque, ultimoIntento, claveMala, page } */
-    this.estados = new Map(portales.map((p) => [p.clave, { estado: "SIN_REVISAR", desde: new Date(), mensaje: null, ultimoToque: 0, ultimoIntento: 0, claveMala: false, page: null }]));
+    /** clave → { estado, desde, mensaje, ultimoToque, ultimoIntento, claveMala, pidioCodigo, page } */
+    this.estados = new Map(portales.map((p) => [p.clave, { estado: "SIN_REVISAR", desde: new Date(), mensaje: null, ultimoToque: 0, ultimoIntento: 0, claveMala: false, pidioCodigo: false, page: null }]));
   }
 
   estado(clave) {
@@ -68,7 +69,10 @@ export class Guardia {
     }
     e.estado = estado;
     e.mensaje = mensaje;
-    if (estado === "DENTRO") olvidarAviso(`fuera-${portal.clave}`);
+    if (estado === "DENTRO") {
+      e.pidioCodigo = false;
+      olvidarAviso(`fuera-${portal.clave}`);
+    }
   }
 
   /** Una vuelta de guardia por todos los portales. `forzar` revisa aunque no le toque. */
@@ -117,10 +121,11 @@ export class Guardia {
     if (fecha !== e.fechaClaves) {
       if (e.claveMala || e.fechaClaves) e.ultimoIntento = 0;
       e.claveMala = false;
+      e.pidioCodigo = false;
       e.fechaClaves = fecha;
     }
     const claves = portal.entrar ? leerClaves(portal.clave) : null;
-    if (claves && !e.claveMala && (forzar || ahora - e.ultimoIntento >= MIN_ENTRE_INTENTOS * 60_000)) {
+    if (claves && !e.claveMala && !e.pidioCodigo && (forzar || ahora - e.ultimoIntento >= MIN_ENTRE_INTENTOS * 60_000)) {
       e.ultimoIntento = ahora;
       registrar(`${portal.nombre}: intentando volver a entrar con las claves guardadas…`);
       const r = await portal.entrar(page, claves);
@@ -129,22 +134,38 @@ export class Guardia {
         registrar(`${portal.nombre}: volvió a entrar solo.`);
         return this.cambiar(portal, "DENTRO");
       }
-      if (r.motivo === "CLAVE") e.claveMala = true;
+      if (r.motivo === "CLAVE") e.claveMala = r.mensaje || true;
+      if (r.motivo === "CODIGO") e.pidioCodigo = r.mensaje;
       this.cambiar(portal, "FUERA", r.mensaje);
     }
 
-    const como = !portal.entrar
-      ? "Este portal no permite entrar solo."
+    // Portales con captcha visible (El Potosí): dejar usuario y contraseña escritos para que una persona
+    // solo marque «No soy un robot» y dé ENTRAR. Abre la pantalla de entrada a lo más cada 5 minutos y nunca
+    // borra lo que alguien ya escribió.
+    let listo = false;
+    const clavesPre = !portal.entrar && portal.prellenar ? leerClaves(portal.clave) : null;
+    if (clavesPre) {
+      const navegar = ahora - (e.ultimoPrellenado ?? 0) >= 5 * 60_000;
+      if (navegar) e.ultimoPrellenado = ahora;
+      listo = await portal.prellenar(page, clavesPre, { navegar }).catch(() => false);
+    }
+
+    const como = listo
+      ? "Usuario y contraseña ya están escritos en la ventana del robot: solo falta marcar «No soy un robot» y dar ENTRAR."
+      : !portal.entrar
+      ? (portal.sinEntrar ?? "Este portal no permite entrar solo.")
       : !claves
         ? "No hay claves guardadas para entrar solo."
         : e.claveMala
-          ? "La clave guardada no funcionó: vuelve a guardarla."
-          : (e.mensaje ?? "No se pudo entrar solo.");
+          ? `${typeof e.claveMala === "string" ? `${e.claveMala} ` : ""}La clave guardada no funcionó: vuelve a guardarla.`
+          : e.pidioCodigo
+            ? e.pidioCodigo
+            : (e.mensaje ?? "No se pudo entrar solo.");
     if (e.estado !== "FUERA") this.cambiar(portal, "FUERA", como);
     else e.mensaje = como;
     avisarWindows(
       `fuera-${portal.clave}`,
-      `${portal.nombre}: hay que volver a entrar`,
+      listo ? `${portal.nombre}: falta un clic para entrar` : `${portal.nombre}: hay que volver a entrar`,
       `Entra a ${portal.nombre} en la ventana del robot ZenSecure. ${como}`
     );
   }

@@ -1,6 +1,6 @@
 {
   "name": "zensecure-robot-oficina",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Robot cotizador de ZenSecure: cotiza en los portales de las aseguradoras desde la computadora de la oficina del broker, sin Claude.",
   "private": true,
   "type": "module",
@@ -11,7 +11,7 @@
   "scripts": {
     "start": "node robot.mjs",
     "claves": "node claves.mjs",
-    "test": "node --test pruebas/"
+    "test": "node --test \"pruebas/*.test.mjs\""
   },
   "dependencies": {
     "playwright-core": "1.64.1"

@@ -17,6 +17,7 @@
 //    comisión. Nunca «Guardar», «Imprimir», «Enviar» ni «Emitir»: precio de pantalla, sin folio ni PDF.
 
 import { ErrorCotizacion, SesionCerrada, aNumero, ddmmaaaa, esperar, mejorOpcion, normalizar } from "../lib/pagina.mjs";
+import { camposUsuario, entrarConFormulario } from "../lib/entrada.mjs";
 import { elegirMarca } from "../lib/vehiculo.mjs";
 
 const ZONA = "https://zonaliados.mapfre.com.mx/zonaliados/Index.aspx";
@@ -436,6 +437,16 @@ export default {
     await page.goto(ZONA, { waitUntil: "domcontentloaded", timeout: 60_000 }).catch(() => {});
     await page.waitForTimeout(this.esperaCarga);
     return estaDentro(page);
+  },
+  camposClave: camposUsuario("Usuario de ZonAliados"),
+  entrar(page, claves) {
+    return entrarConFormulario(page, this, claves, {
+      urlEntrada: "https://zonaliados.mapfre.com.mx/zonaliados/Login.aspx",
+      estorbos: [(p) => p.locator("input[type=button][value=Aceptar]").filter({ visible: true })],
+      usuario: (p) => p.locator("#txtUsuario"),
+      contrasena: (p) => p.locator("#txtPassword"),
+      boton: (p) => p.locator("#butIngresar"),
+    });
   },
   cotizar: { AUTOS: cotizarAutos },
 };

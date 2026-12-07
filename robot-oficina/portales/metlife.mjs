@@ -17,6 +17,7 @@
 //  - Nunca «Terminar» (pide nombre y correo para mandárselo al cliente) ni «Venta Cerrada».
 
 import { ErrorCotizacion, SesionCerrada, aNumero, edad, esperar, normalizar } from "../lib/pagina.mjs";
+import { camposUsuario, entrarConFormulario } from "../lib/entrada.mjs";
 
 const PORTAL = "https://servicios.metlife.com.mx";
 const INICIO = `${PORTAL}/wps/myportal/`;
@@ -405,6 +406,14 @@ export default {
     return estaDentro(page);
   },
 
-  // Sin `entrar`: el portal lo abre una persona (sus claves no se guardan aquí).
+  camposClave: camposUsuario("Usuario de Servicios en Línea"),
+  entrar(page, claves) {
+    return entrarConFormulario(page, this, claves, {
+      urlEntrada: `${PORTAL}/wps/portal/`,
+      usuario: (p) => p.locator("input[name=usuario]"),
+      contrasena: (p) => p.locator("input[name=clave]"),
+      boton: (p) => p.getByRole("button", { name: "Ingresar" }),
+    });
+  },
   cotizar: { GMM: cotizarGMM },
 };

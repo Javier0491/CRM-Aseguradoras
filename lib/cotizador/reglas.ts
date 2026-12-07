@@ -584,7 +584,7 @@ export const MINUTOS_ROBOT_ACTIVO = 10;
  * Versión del robot de oficina que se descarga en Multicotizador. Debe ser la misma que VERSION en
  * robot-oficina/lib/config.mjs (lo revisa una prueba). Al cambiarla, armar y subir el .zip (scripts/subir-robot.ts).
  */
-export const VERSION_ROBOT = "1.0.0";
+export const VERSION_ROBOT = "1.1.0";
 /** Dónde está el .zip del robot en el almacenamiento (una clave por versión: nunca se sobrescribe). */
 export const CLAVE_ZIP_ROBOT = `robot/ZenSecure-Robot-${VERSION_ROBOT}.zip`;
 

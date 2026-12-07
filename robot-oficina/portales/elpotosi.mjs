@@ -20,8 +20,14 @@
 
 import { ErrorCotizacion, SesionCerrada, aNumero, ddmmaaaa, edad, esperar, mejorOpcion, normalizar } from "../lib/pagina.mjs";
 import { estadoDeCP } from "../lib/estados.mjs";
+import { camposUsuario, prellenarFormulario } from "../lib/entrada.mjs";
 
 const PORTAL = "https://portal.elpotosi.com.mx/Inicio/";
+const FORMULARIO = {
+  urlEntrada: "https://portal.elpotosi.com.mx/potosi/login.aspx",
+  usuario: (p) => p.locator("#txtusuario"),
+  contrasena: (p) => p.locator("#txtpassword"),
+};
 const COTIZADOR = "https://autos.elpotosi.com.mx/SeguroDeAutomovil/oficinavirtual/CotizadorAutos/Cotizacion";
 
 async function estaDentro(page) {
@@ -349,6 +355,23 @@ export default {
   esperaCarga: 5000,
   estaDentro,
   async mantener(page) {
+    await page.goto(PORTAL, { waitUntil: "domcontentloaded", timeout: 60_000 }).catch(() => {});
+    await page.waitForTimeout(this.esperaCarga);
+    return estaDentro(page);
+  },
+  // Sin `entrar`: su pantalla de entrada pide «No soy un robot» (reCAPTCHA) y el robot no resuelve captchas.
+  // Con claves guardadas, la guardia deja usuario y contraseña escritos y una persona solo marca la casilla y
+  // da ENTRAR (ahí o por escritorio remoto).
+  sinEntrar: "El Potosí pide «No soy un robot» al entrar: hay que entrar a mano.",
+  camposClave: camposUsuario("Usuario de la Oficina Virtual"),
+  prellenar(page, claves, opciones) {
+    return prellenarFormulario(page, claves, FORMULARIO, opciones);
+  },
+
+  /** Si alguien entró a mano y la pestaña quedó en otra página del portal, ir a la de guardia y revisar. */
+  async reabrir(page) {
+    if (!page.url().includes("elpotosi.com.mx") || /login\.aspx/i.test(page.url())) return false;
+    if ((await page.locator("input[type=password]").filter({ visible: true }).count().catch(() => 1)) > 0) return false;
     await page.goto(PORTAL, { waitUntil: "domcontentloaded", timeout: 60_000 }).catch(() => {});
     await page.waitForTimeout(this.esperaCarga);
     return estaDentro(page);

@@ -24,6 +24,7 @@
 //  - Nunca «Guardar», «Imprimir», «Enviar por correo» ni «Solicitar Póliza»: precio de pantalla, sin folio ni PDF.
 
 import { ErrorCotizacion, SesionCerrada, aNumero, esperar, mejorOpcion, normalizar } from "../lib/pagina.mjs";
+import { camposUsuario, entrarConFormulario } from "../lib/entrada.mjs";
 import { elegirMarca, elegirTipo } from "../lib/vehiculo.mjs";
 
 const SMART = "https://smartoffice.hdi.com.mx";
@@ -488,6 +489,23 @@ export default {
     return true;
   },
 
-  // Sin `entrar`: SmartOffice lo abre una persona (sus claves no se guardan aquí).
+  camposClave: [
+    ...camposUsuario("Clave de SmartOffice"),
+    { clave: "tipo", etiqueta: "Entras como Agente o como Promotor", opciones: ["Agente", "Promotor"], opcional: true },
+  ],
+  entrar(page, claves) {
+    return entrarConFormulario(page, this, claves, {
+      urlEntrada: `${SMART}/`,
+      estorbos: [(p) => p.locator("#onesignal-slidedown-cancel-button")],
+      antesDeEscribir: async (p, c) => {
+        const tipo = /promot/i.test(c.tipo ?? "") ? "Soy Promotor" : "Soy Agente";
+        await p.getByText(tipo, { exact: true }).first().click({ timeout: 5000 }).catch(() => {});
+        await p.waitForTimeout(800);
+      },
+      usuario: (p) => p.locator("input[type=text]").filter({ visible: true }),
+      contrasena: (p) => p.locator("input[type=password]").filter({ visible: true }),
+      boton: (p) => p.getByRole("button", { name: "ENTRAR", exact: true }),
+    });
+  },
   cotizar: { AUTOS: cotizarAutos },
 };

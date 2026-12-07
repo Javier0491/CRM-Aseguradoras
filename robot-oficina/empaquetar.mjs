@@ -107,9 +107,16 @@ DÍA A DÍA
 - Para prenderlo: doble clic en «Iniciar robot». Las sesiones se guardan al apagar.
 - Si un portal cierra la sesión, en Conexiones sale «sin sesión»: vuelve a entrar en el Chrome del robot.
 
-OPCIONAL: QUE EL ROBOT ENTRE SOLO (por ahora, solo Qualitas)
-Doble clic en «Guardar claves de un portal» y escribe QUALITAS. La contraseña queda cifrada en esta
-computadora para este usuario de Windows y nunca se envía a ZenSecure.
+OPCIONAL: QUE EL ROBOT ENTRE SOLO
+Doble clic en «Guardar claves de un portal» y escribe el portal (por ejemplo QUALITAS o MAPFRE). La
+contraseña queda cifrada en esta computadora para este usuario de Windows y nunca se envía a ZenSecure.
+El Potosí pide «No soy un robot»: ahí el robot deja usuario y contraseña escritos en su pestaña y avisa
+«falta un clic»; solo marca la casilla y da ENTRAR. El robot no resuelve captchas ni escribe códigos de
+verificación: si un portal los pide, avisa y hay que entrar a mano.
+
+ENTRAR A DISTANCIA
+Instala un escritorio remoto en esta computadora (Chrome Remote Desktop, gratis, o AnyDesk). Así, cuando
+un portal pida el clic o un código, entras desde tu celular a la ventana del robot sin venir a la oficina.
 
 ACTUALIZAR
 Descarga el .zip nuevo desde Multicotizador y reemplaza esta carpeta. La llave, las sesiones y las

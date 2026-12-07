@@ -181,7 +181,7 @@ async function principal() {
             portales = nuevos;
             guardia.portales = nuevos;
             for (const p of nuevos) {
-              if (!guardia.estados.has(p.clave)) guardia.estados.set(p.clave, { estado: "SIN_REVISAR", desde: new Date(), mensaje: null, ultimoToque: 0, ultimoIntento: 0, claveMala: false, page: null });
+              if (!guardia.estados.has(p.clave)) guardia.estados.set(p.clave, { estado: "SIN_REVISAR", desde: new Date(), mensaje: null, ultimoToque: 0, ultimoIntento: 0, claveMala: false, pidioCodigo: false, page: null });
             }
             registrar(`Portales a vigilar según el CRM: ${nuevos.map((p) => p.nombre).join(", ") || "ninguno"}.`);
           }

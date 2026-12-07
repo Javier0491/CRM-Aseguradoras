@@ -21,6 +21,7 @@
 //  - Nunca «Continuar» en el paso 2 (lleva a «Emisión de cotización»): precio de pantalla, sin folio ni PDF.
 
 import { ErrorCotizacion, SesionCerrada, aNumero, ddmmaaaa, esperar, mejorOpcion, normalizar } from "../lib/pagina.mjs";
+import { camposUsuario, entrarConFormulario } from "../lib/entrada.mjs";
 import { elegirMarca, elegirTipo } from "../lib/vehiculo.mjs";
 
 const CERCANIA = "https://www.afirmeseguros.com/cercania360";
@@ -455,6 +456,16 @@ export default {
     return estaDentro(page);
   },
 
-  // Sin `entrar`: Cercanía lo abre una persona (sus claves no se guardan aquí).
+  camposClave: camposUsuario("Usuario de Cercanía"),
+  entrar(page, claves) {
+    return entrarConFormulario(page, this, claves, {
+      urlEntrada: `${CERCANIA}/#/login`,
+      usuario: (p) => p.locator("#usuario"),
+      contrasena: (p) => p.locator("#contrasena"),
+      boton: (p) => p.getByRole("button", { name: "Entrar", exact: true }),
+      // Nunca «Enviar código»: el aviso de confirmar correo se cierra con «Omitir por ahora».
+      estorbosDespues: [(p) => p.getByText("Omitir por ahora", { exact: true })],
+    });
+  },
   cotizar: { AUTOS: cotizarAutos },
 };

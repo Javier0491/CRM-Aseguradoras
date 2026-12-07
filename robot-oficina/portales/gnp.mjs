@@ -22,6 +22,7 @@
 //  - Nunca «Elige», «Contrata», «Compra», «Imprime» ni «Guardar». Sin PDF.
 
 import { ErrorCotizacion, SesionCerrada, aNumero, ddmmaaaa, esperar, mejorOpcion, normalizar } from "../lib/pagina.mjs";
+import { camposUsuario, entrarConFormulario } from "../lib/entrada.mjs";
 import { cotizarGMM } from "./gnp-gmm.mjs";
 
 const PORTAL = "https://portalintermediarios.gnp.com.mx";
@@ -506,7 +507,15 @@ export default {
     return estaDentro(page);
   },
 
-  // Sin `entrar`: el portal lo abre una persona (sus claves no se guardan aquí).
+  camposClave: camposUsuario("Correo del Portal de Intermediarios"),
+  entrar(page, claves) {
+    return entrarConFormulario(page, this, claves, {
+      urlEntrada: `${PORTAL}/sesion`,
+      usuario: (p) => p.locator("input[name^=correo]"),
+      contrasena: (p) => p.locator("input[type=password]").filter({ visible: true }),
+      boton: (p) => p.locator("#btnLogin"),
+    });
+  },
   cotizar: {
     AUTOS: cotizarAutos,
     GMM: (page, datos, ctx) => cotizarGMM(page, datos, ctx, { estaDentro }),

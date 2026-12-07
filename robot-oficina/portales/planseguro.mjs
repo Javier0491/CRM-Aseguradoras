@@ -21,6 +21,7 @@
 //  - Nunca «Llenar Solicitud», «Compartir» ni «Descargar». La cesión de comisión no aparece en pantalla y no se toca.
 
 import { ErrorCotizacion, SesionCerrada, aNumero, edad, esperar, normalizar } from "../lib/pagina.mjs";
+import { camposUsuario, entrarConFormulario } from "../lib/entrada.mjs";
 import { estadoDeCP } from "../lib/estados.mjs";
 
 const OFICINA = "https://oficina.planseguro.com.mx";
@@ -470,6 +471,16 @@ export default {
     return estaDentro(page);
   },
 
-  // Sin `entrar`: la Oficina Virtual la abre una persona (sus claves no se guardan aquí).
+  camposClave: camposUsuario("Usuario de la Oficina Virtual"),
+  entrar(page, claves) {
+    return entrarConFormulario(page, this, claves, {
+      urlEntrada: `${OFICINA}/`,
+      // Al abrir sale una promoción en ventana: se cierra con su «×».
+      estorbos: [(p) => p.locator("button.promo-close")],
+      usuario: (p) => p.locator("#inputUsuario"),
+      contrasena: (p) => p.locator("#inputPassword"),
+      boton: (p) => p.locator("#btnLogin"),
+    });
+  },
   cotizar: { GMM: cotizarGMM },
 };
