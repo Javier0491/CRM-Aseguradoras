@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Ban, Bot, ChevronDown, Clock, FileDown, Layers, Loader2, RotateCcw, Scale, TriangleAlert, Trophy } from "lucide-react";
+import { Ban, Bot, ChevronDown, Clock, FileCheck2, FileDown, Layers, Loader2, RotateCcw, Scale, TriangleAlert, Trophy } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -154,12 +154,23 @@ function Detalle({ s }: { s: SolicitudVista }) {
           desde {s.datos.vigenciaInicio}
         </p>
       )}
-      {s.tienePdf && (
-        <Button asChild variant="outline" size="sm">
-          <a href={`/cotizador/${s.id}/pdf`} download>
-            <FileDown /> Descargar PDF de {nombreAseguradora(s.aseguradora)}
-          </a>
-        </Button>
+      {(s.tienePdf || r) && (
+        <div className="flex flex-wrap gap-2">
+          {r && (
+            <Button asChild variant="outline" size="sm">
+              <a href={`/cotizador/${s.id}/pdf`} download>
+                <FileDown /> Resumen para el cliente
+              </a>
+            </Button>
+          )}
+          {s.tienePdf && (
+            <Button asChild variant="outline" size="sm">
+              <a href={`/cotizador/${s.id}/pdf?tipo=oficial`} download>
+                <FileCheck2 /> PDF oficial de {nombreAseguradora(s.aseguradora)}
+              </a>
+            </Button>
+          )}
+        </div>
       )}
       {s.datos.notas && <p className="text-xs"><span className="text-muted-foreground">Extras pedidos: </span>{s.datos.notas}</p>}
       {s.error && <p className="text-xs text-destructive">{s.error}</p>}
@@ -321,10 +332,17 @@ export function ListaCotizaciones({ solicitudes }: { solicitudes: SolicitudVista
                 <Ahorro actual={actual} s={s} />
               </span>
             )}
-            {s.tienePdf && (
-              <Button asChild variant="ghost" size="icon-sm" title={`PDF de ${nombreAseguradora(s.aseguradora)}`}>
-                <a href={`/cotizador/${s.id}/pdf`} download aria-label={`Descargar PDF de ${nombreAseguradora(s.aseguradora)}`}>
+            {s.resultado && (
+              <Button asChild variant="ghost" size="icon-sm" title="PDF resumen para el cliente">
+                <a href={`/cotizador/${s.id}/pdf`} download aria-label={`Descargar el resumen de ${nombreAseguradora(s.aseguradora)}`}>
                   <FileDown />
+                </a>
+              </Button>
+            )}
+            {s.tienePdf && (
+              <Button asChild variant="ghost" size="icon-sm" title={`PDF oficial de ${nombreAseguradora(s.aseguradora)}`}>
+                <a href={`/cotizador/${s.id}/pdf?tipo=oficial`} download aria-label={`Descargar el PDF oficial de ${nombreAseguradora(s.aseguradora)}`}>
+                  <FileCheck2 />
                 </a>
               </Button>
             )}

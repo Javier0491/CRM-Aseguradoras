@@ -29,7 +29,7 @@ type Comun = {
   createdAt: string;
   tomadaAt: string | null;
   terminadaAt: string | null;
-  /** El robot subió el PDF oficial de la aseguradora (se descarga en /cotizador/{id}/pdf). */
+  /** El robot subió el PDF oficial de la aseguradora (se descarga en /cotizador/{id}/pdf?tipo=oficial). */
   tienePdf: boolean;
   /** Envío del multicotizador al que pertenece (las de un mismo grupo se comparan juntas). */
   grupoId: string | null;

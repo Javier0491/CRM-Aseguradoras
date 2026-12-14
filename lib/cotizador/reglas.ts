@@ -543,7 +543,7 @@ export function validarResultado(entrada: unknown): Validacion<ResultadoCotizaci
     ok: true,
     valor: {
       numeroCotizacion: textoOpcional(r.numeroCotizacion, 40),
-      paquete: texto(r.paquete, 40) || "—",
+      paquete: texto(r.paquete, 100) || "—",
       formaPago: r.formaPago as FormaPago,
       primaTotal,
       ...(opcionales as { [K in keyof typeof opcionales]: number | null }),
@@ -743,10 +743,12 @@ export function clavePdfCotizacion(agenciaId: string, solicitudId: string): stri
 export function nombrePdfCotizacion(
   aseguradora: string,
   numeroCotizacion: string | null | undefined,
-  vehiculo: { marca?: string; modelo?: string; anio?: number } | undefined
+  vehiculo: { marca?: string; modelo?: string; anio?: number } | undefined,
+  /** Lo que va en lugar del auto en GMM («Gastos medicos» y el titular). */
+  otro?: string | null
 ): string {
   const nombreAseg = nombreAseguradora(aseguradora);
-  const partes = ["Cotizacion", nombreAseg, numeroCotizacion, vehiculo?.marca, vehiculo?.modelo, vehiculo?.anio]
+  const partes = ["Cotizacion", nombreAseg, numeroCotizacion, vehiculo?.marca, vehiculo?.modelo, vehiculo?.anio, otro]
     .filter((p) => p !== null && p !== undefined && String(p).trim() !== "")
     .map((p) => String(p).trim());
   return `${partes.join(" ").replace(/[\\/:*?"<>|\r\n]+/g, "_").slice(0, 150)}.pdf`;
