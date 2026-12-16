@@ -14,11 +14,12 @@
 //    (~18 s) y el panel «Periodos de pago» con los 3 paquetes y las 4 formas (primer pago y subsecuentes).
 //  - El descuento máximo no se muestra: si se pasa, sale «Estás superando el descuento máximo aprobado»
 //    (25 % el 2026-11-25, 36 % el 2026-11-18). Nunca se tocan Recargo, Promocode, Integralidad ni Cesión de
-//    comisión. Nunca «Guardar», «Imprimir», «Enviar» ni «Emitir»: precio de pantalla, sin folio ni PDF.
+//    comisión. Nunca «Guardar», «Enviar» ni «Emitir». «Imprimir» sí, para el PDF original (autorizado el 2026-12-16).
 
 import { ErrorCotizacion, SesionCerrada, aNumero, ddmmaaaa, esperar, mejorOpcion, normalizar } from "../lib/pagina.mjs";
 import { camposUsuario, entrarConFormulario } from "../lib/entrada.mjs";
 import { elegirMarca } from "../lib/vehiculo.mjs";
+import { pdfOriginal } from "../lib/pdf-portal.mjs";
 
 const ZONA = "https://zonaliados.mapfre.com.mx/zonaliados/Index.aspx";
 
@@ -406,7 +407,9 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
     }
     return out;
   });
-  avisos.push("Precio de pantalla de Mapfre; la cotización no se guardó en el portal.");
+  // PDF original (autorizado el 2026-12-16): «Imprimir» de la cotización. Nunca «Enviar» ni «Emitir».
+  const pdf = await pdfOriginal(page, [/^\s*Imprimir\s*$/i], { paso, nombre: "MAPFRE" });
+  if (!pdf) avisos.push("Precio de pantalla de Mapfre; no se pudo bajar su PDF.");
 
   return {
     resultado: {
@@ -423,6 +426,7 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
       coberturas: coberturas.slice(0, 40),
       avisos: [`Vehículo en Mapfre: ${marca.texto} ${desc.texto} ${v.anio}.`, ...avisos].slice(0, 10),
     },
+    pdf,
   };
 }
 

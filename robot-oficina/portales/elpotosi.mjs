@@ -16,11 +16,12 @@
 //    día); se escribe en #DesctoCom.
 //  - Formas de pago: #PlanesPago_{0..3}__NoRecibos / __PrimerRecibo / __OtrosRecibos / __Total (contado,
 //    semestral, trimestral, mensual), ya recalculadas.
-//  - Nunca «Guardar» ni «Ir a emisión»: precio de pantalla, sin folio ni PDF.
+//  - Nunca «Ir a emisión». «Imprimir»/«Guardar» sí, para el PDF original (autorizado el 2026-12-16).
 
 import { ErrorCotizacion, SesionCerrada, aNumero, ddmmaaaa, edad, esperar, mejorOpcion, normalizar } from "../lib/pagina.mjs";
 import { estadoDeCP } from "../lib/estados.mjs";
 import { camposUsuario, prellenarFormulario } from "../lib/entrada.mjs";
+import { pdfOriginal } from "../lib/pdf-portal.mjs";
 
 const PORTAL = "https://portal.elpotosi.com.mx/Inicio/";
 const FORMULARIO = {
@@ -327,7 +328,10 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
     }
     return out;
   });
-  avisos.push("Precio de pantalla de El Potosí; la cotización no se guardó.");
+  // PDF original (autorizado el 2026-12-16): «Imprimir»/«Descargar» si está; si no, «Guardar» la cotización.
+  // Nunca «Ir a emisión».
+  const pdf = await pdfOriginal(page, [/^\s*(Imprimir|Descargar)( cotizaci[oó]n)?\s*$/i, /^\s*Guardar\s*$/i], { paso, nombre: "EL_POTOSI" });
+  if (!pdf) avisos.push("Precio de pantalla de El Potosí; no se pudo bajar su PDF.");
 
   return {
     resultado: {
@@ -344,6 +348,7 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
       coberturas: coberturas.slice(0, 40).map((c) => ({ ...c, prima: aNumero(c.prima) })),
       avisos: [`Vehículo en El Potosí: ${version} (clave ${clave}).`, ...avisos].slice(0, 10),
     },
+    pdf,
   };
 }
 

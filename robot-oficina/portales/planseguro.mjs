@@ -18,11 +18,12 @@
 //    derecho de póliza, IVA, primer pago, subsecuentes y prima neta por persona. Queda en «Cotizaciones guardadas».
 //  - Prueba: familia H 49, M 46, M 16, H 12 en Jalisco; Intermedio 1000 UMAM, deducible 7 UMAM, 10 %, anual, sin dental
 //    → $76,914.32 (folio COD2026120309314602…).
-//  - Nunca «Llenar Solicitud», «Compartir» ni «Descargar». La cesión de comisión no aparece en pantalla y no se toca.
+//  - Nunca «Llenar Solicitud» ni «Compartir». «Descargar» sí, para el PDF original (autorizado el 2026-12-16). La cesión de comisión no aparece en pantalla y no se toca.
 
 import { ErrorCotizacion, SesionCerrada, aNumero, edad, esperar, normalizar } from "../lib/pagina.mjs";
 import { camposUsuario, entrarConFormulario } from "../lib/entrada.mjs";
 import { estadoDeCP } from "../lib/estados.mjs";
+import { pdfOriginal } from "../lib/pdf-portal.mjs";
 
 const OFICINA = "https://oficina.planseguro.com.mx";
 const INICIO = `${OFICINA}/Portal/Inicio`;
@@ -438,6 +439,9 @@ async function cotizarGMM(page, datos, { registrar } = {}) {
   if (datos.notas) fin.push(`Notas: ${datos.notas}`);
   fin.push("Precio de pantalla de Plan Seguro; la cotización queda en «Cotizaciones guardadas» del portal.");
 
+  // PDF original (autorizado el 2026-12-16): «Descargar» del resumen. Nunca «Compartir» ni «Llenar Solicitud».
+  const pdf = await pdfOriginal(p, [/^\s*Descargar\s*$/i], { paso: (t) => registrar?.(`  Plan Seguro: ${t}`), nombre: "PLAN_SEGURO" });
+
   registrar?.(`Plan Seguro: ${plan} ${forma} ${pesos(primaTotal)} (${g.numeroCotizacion})`);
   return {
     resultado: {
@@ -454,6 +458,7 @@ async function cotizarGMM(page, datos, { registrar } = {}) {
       coberturas,
       avisos: [...avisos, ...fin].slice(0, 10),
     },
+    pdf,
   };
 }
 

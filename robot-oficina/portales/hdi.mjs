@@ -21,12 +21,13 @@
 //    descuento, financiamiento, derecho, IVA, total, 1.ª exhibición, recibos subsecuentes e importe) y
 //    #TablaDetalles2 trae las coberturas del paquete.
 //  - Prueba: Mazda 3 i Touring 2017 aut., C.P. 45110, RC 3M, GMO 200k, conductor 100k, 30 % → $12,892.31 anual.
-//  - Nunca «Guardar», «Imprimir», «Enviar por correo» ni «Solicitar Póliza»: precio de pantalla, sin folio ni PDF.
+//  - Nunca «Guardar», «Enviar por correo» ni «Solicitar Póliza». «Imprimir» sí, para el PDF original (autorizado el 2026-12-16).
 
 import { ErrorCotizacion, SesionCerrada, aNumero, esperar, mejorOpcion, normalizar } from "../lib/pagina.mjs";
 import { camposUsuario, entrarConFormulario } from "../lib/entrada.mjs";
 import { elegirMarca, elegirTipo } from "../lib/vehiculo.mjs";
 import { leerClaves } from "../lib/claves.mjs";
+import { pdfOriginal } from "../lib/pdf-portal.mjs";
 
 const SMART = "https://smartoffice.hdi.com.mx";
 const AUTOS = "https://autos.hdi.com.mx";
@@ -519,7 +520,9 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
   if (formaPago !== "CONTADO" && Number(mia.filas["Recibos Sub."]) > 0) {
     avisos.push(`Primer pago ${mia.filas["1er. Exhibición"]} y ${mia.filas["Recibos Sub."]} pagos subsecuentes de ${mia.filas["Importe"]}.`);
   }
-  avisos.push("Precio de pantalla de HDI; la cotización no se guardó.");
+  // PDF original: «Imprimir» de la cotización (autorizado el 2026-12-16). Nunca «Guardar» ni «Solicitar Póliza».
+  const pdf = await pdfOriginal(page, [/^\s*Imprimir\s*$/i], { paso, nombre: "HDI" });
+  if (!pdf) avisos.push("Precio de pantalla de HDI; no se pudo bajar su PDF.");
 
   const resultado = {
     numeroCotizacion: null,
@@ -543,7 +546,7 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
     })),
     avisos: [`Vehículo en HDI: ${marca.texto} ${sub.elegida.texto} ${v.anio} ${version} (llave ${llave}); circula en ${municipio}.`, ...avisos].slice(0, 10),
   };
-  return { resultado };
+  return { resultado, pdf };
 }
 
 export default {
