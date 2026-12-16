@@ -15,6 +15,7 @@
 import { avisarWindows, olvidarAviso, registrar } from "./avisos.mjs";
 import { fechaClaves, leerClaves } from "./claves.mjs";
 import { anularAlertas } from "./pagina.mjs";
+import { capturar } from "./capturas.mjs";
 
 const MIN_ENTRE_INTENTOS = 30;
 
@@ -134,6 +135,8 @@ export class Guardia {
         registrar(`${portal.nombre}: volvió a entrar solo.`);
         return this.cambiar(portal, "DENTRO");
       }
+      // Una entrada rara (no clave mala ni código) se fotografía para ver qué pantalla mostró el portal.
+      if (r.motivo === "OTRO") await capturar(page, `${portal.clave}_entrada`);
       if (r.motivo === "CLAVE") e.claveMala = r.mensaje || true;
       if (r.motivo === "CODIGO") e.pidioCodigo = r.mensaje;
       this.cambiar(portal, "FUERA", r.mensaje);

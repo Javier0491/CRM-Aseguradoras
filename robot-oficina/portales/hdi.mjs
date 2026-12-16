@@ -41,11 +41,14 @@ async function estaDentro(page) {
     .catch(() => false);
 }
 
-/** Desde SmartOffice abierto, abre el cotizador de Autos (crea la sesión de autos.hdi.com.mx) y cierra esa pestaña. */
+/**
+ * Desde SmartOffice abierto, abre el cotizador de Autos (crea la sesión de autos.hdi.com.mx) y cierra esa pestaña.
+ * Devuelve null si quedó abierto, o qué falló (para la bitácora).
+ */
 async function abrirAutosDesdeSmart(page) {
   await page.goto(`${SMART}/dashboard`, { waitUntil: "domcontentloaded", timeout: 60_000 }).catch(() => {});
   await page.waitForTimeout(6000);
-  if (!(await estaDentro(page))) return false;
+  if (!(await estaDentro(page))) return "SmartOffice no está abierto";
   const nueva = page.context().waitForEvent("page", { timeout: 25_000 }).catch(() => null);
   const ok = await page.evaluate(() => {
     const botones = [...document.querySelectorAll("button")].filter((b) => b.offsetParent && b.innerText.trim() === "Abrir Cotizador");
@@ -62,21 +65,33 @@ async function abrirAutosDesdeSmart(page) {
     b.click();
     return true;
   });
-  if (!ok) return false;
+  if (!ok) return "no apareció el botón «Abrir Cotizador» de Autos en SmartOffice";
   const p = await nueva;
-  if (!p) return false;
+  if (!p) return `«Abrir Cotizador» no abrió otra pestaña (SmartOffice quedó en ${donde(page)})`;
   await p.waitForLoadState("domcontentloaded").catch(() => {});
   await p.waitForTimeout(5000);
-  const dentro = p.url().startsWith(AUTOS);
+  const en = donde(p);
+  const dentro = p.url().startsWith(AUTOS) && !(await p.locator("input[type=password]").filter({ visible: true }).count().catch(() => 0));
   await p.close().catch(() => {});
-  return dentro;
+  return dentro ? null : `«Abrir Cotizador» llevó a ${en}`;
 }
+
+/** Dominio y ruta de una pestaña, sin parámetros (pueden traer llaves de acceso). */
+const donde = (p) => {
+  try {
+    const u = new URL(p.url());
+    return u.host + u.pathname;
+  } catch {
+    return "?";
+  }
+};
 
 // ───────────────────────────── ayudas ─────────────────────────────
 
 const alertas = (page) => page.evaluate(() => (window.__alertas ?? []).splice(0));
 
-async function abrirCotizador(page) {
+async function abrirCotizador(page, paso = () => {}) {
+  let motivo = null;
   for (let intento = 1; intento <= 2; intento++) {
     await page.goto(COTIZADOR, { waitUntil: "domcontentloaded", timeout: 60_000 }).catch(() => {});
     const listo = await page
@@ -85,9 +100,15 @@ async function abrirCotizador(page) {
       .then(() => true)
       .catch(() => false);
     if (listo) return;
-    if (intento === 1 && !(await abrirAutosDesdeSmart(page))) break;
+    paso(`el cotizador no abrió (quedó en ${donde(page)})`);
+    if (intento === 2) break;
+    motivo = await abrirAutosDesdeSmart(page);
+    if (motivo) {
+      paso(`no se pudo reabrir desde SmartOffice: ${motivo}`);
+      break;
+    }
   }
-  throw new SesionCerrada("HDI pide volver a entrar a SmartOffice.");
+  throw new SesionCerrada(`HDI pide volver a entrar${motivo ? ` (${motivo})` : ""}.`);
 }
 
 /** Textos de los enlaces del globo de la guía de vehículo que está abierto. */
@@ -234,7 +255,7 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
   if (!conductor.codigoPostal) throw new ErrorCotizacion("Falta el código postal.");
 
   paso("abriendo el cotizador");
-  await abrirCotizador(page);
+  await abrirCotizador(page, paso);
 
   // 1. Código postal. HDI a veces tarda en contestar o no toma el primer intento: se espera a que
   // aparezca el municipio y, si no, se escribe otra vez.

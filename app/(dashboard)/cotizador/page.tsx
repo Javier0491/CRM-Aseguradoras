@@ -62,7 +62,7 @@ export default async function MulticotizadorPage({ searchParams }: PageProps<"/c
             ) : (
               <FormularioCotizacion key={correccionAuto?.id ?? "nueva"} hoy={hoyISO()} aseguradoras={aseguradoras} correccion={correccionAuto} />
             )}
-            <ListaCotizaciones solicitudes={solicitudes} />
+            <ListaCotizaciones solicitudes={solicitudes} portales={estado.portales} />
           </div>
         </>
       ) : (

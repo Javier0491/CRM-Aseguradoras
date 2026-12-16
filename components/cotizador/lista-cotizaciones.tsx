@@ -48,6 +48,7 @@ import {
   EXTRAS,
   type FormaPago,
   type PolizaActual,
+  type PortalRobot,
 } from "@/lib/cotizador/reglas";
 import { formatMoneda, formatNumero } from "@/lib/format";
 import type { EstadoCotizacion } from "@/lib/generated/prisma/enums";
@@ -378,7 +379,25 @@ function Ahorro({ actual, s }: { actual: PolizaActual | null; s: SolicitudVista 
   );
 }
 
-export function ListaCotizaciones({ solicitudes }: { solicitudes: SolicitudVista[] }) {
+/**
+ * Por qué una cotización en espera no avanza: el robot solo toma las de los portales donde tiene sesión.
+ * Si el de esta aseguradora está fuera, se dice qué falta (p. ej. marcar «No soy un robot»).
+ */
+function motivoEspera(s: SolicitudVista, portales: Record<string, PortalRobot>): string | null {
+  if (s.estado !== "PENDIENTE") return null;
+  const p = portales[s.aseguradora];
+  if (!p || p.estado !== "FUERA") return null;
+  return `No avanza: el robot no tiene sesión en ${nombreAseguradora(s.aseguradora)}. ${p.mensaje ?? "Hay que entrar al portal en la ventana del robot."}`;
+}
+
+export function ListaCotizaciones({
+  solicitudes,
+  portales = {},
+}: {
+  solicitudes: SolicitudVista[];
+  /** Cómo ve el robot cada portal, para explicar las cotizaciones que se quedan en espera. */
+  portales?: Record<string, PortalRobot>;
+}) {
   const router = useRouter();
   const [abierta, setAbierta] = React.useState<string | null>(null);
   const [ocupada, setOcupada] = React.useState<string | null>(null);
@@ -435,6 +454,7 @@ export function ListaCotizaciones({ solicitudes }: { solicitudes: SolicitudVista
                   {hora.format(new Date(s.createdAt))}
                 </p>
               )}
+              {motivoEspera(s, portales) && <p className="text-xs text-warning">{motivoEspera(s, portales)}</p>}
             </div>
           </button>
           <div className="flex items-center gap-2">
