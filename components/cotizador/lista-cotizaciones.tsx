@@ -1,8 +1,24 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Ban, Bot, ChevronDown, Clock, FileCheck2, FileDown, FileSpreadsheet, Layers, Loader2, RotateCcw, Scale, TriangleAlert, Trophy } from "lucide-react";
+import {
+  Ban,
+  Bot,
+  ChevronDown,
+  Clock,
+  FileCheck2,
+  FileDown,
+  FileSpreadsheet,
+  Layers,
+  Loader2,
+  PencilLine,
+  RotateCcw,
+  Scale,
+  TriangleAlert,
+  Trophy,
+} from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -16,10 +32,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { cancelarSolicitudCotizacion, reintentarSolicitudCotizacion } from "@/lib/cotizador/actions";
+import { cancelarSolicitudCotizacion, elegirVersionCotizacion, reintentarSolicitudCotizacion } from "@/lib/cotizador/actions";
 import type { SolicitudVista } from "@/lib/cotizador/queries";
 import { nombreAseguradora } from "@/lib/cotizador/aseguradoras";
 import { agruparSolicitudes } from "@/lib/cotizador/comparativo";
+import { enlaceCorregir, opcionesDeVersion } from "@/lib/cotizador/corregir";
 import { ahorroContraActual } from "@/lib/cotizador/igualar";
 import { ADICIONALES_GMM, ETIQUETA_NIVEL, resumenAsegurados } from "@/lib/cotizador/gmm";
 import {
@@ -90,8 +107,53 @@ function PedidoAuto({ k, formaPago }: { k: Extract<SolicitudVista, { ramo: "AUTO
   );
 }
 
+/** Las versiones que ofreció el portal cuando el robot no supo cuál era: se elige una y vuelve a la fila. */
+function ElegirVersion({ s, opciones }: { s: SolicitudVista; opciones: string[] }) {
+  const [enviando, startEnvio] = React.useTransition();
+  const [elegida, setElegida] = React.useState<string | null>(null);
+  const elegir = (version: string) => {
+    setElegida(version);
+    startEnvio(async () => {
+      try {
+        const r = await elegirVersionCotizacion(s.id, version);
+        if (r.ok) toast.success(`De vuelta en la fila con esa versión de ${nombreAseguradora(s.aseguradora)}`);
+        else toast.error(r.error);
+      } catch {
+        toast.error("Sin conexión. Intenta de nuevo.");
+      }
+    });
+  };
+  return (
+    <div className="space-y-2 rounded-md border border-primary/30 bg-primary/5 p-3">
+      <p className="text-xs font-medium">
+        {nombreAseguradora(s.aseguradora)} tiene varias versiones parecidas. Elige la del auto (como viene en la tarjeta de
+        circulación o la factura) y se vuelve a cotizar:
+      </p>
+      <div className="flex flex-col gap-1.5">
+        {opciones.map((o) => (
+          <Button
+            key={o}
+            variant="outline"
+            size="sm"
+            className="h-auto justify-start whitespace-normal py-1.5 text-left text-xs"
+            disabled={enviando}
+            onClick={() => elegir(o)}
+          >
+            {enviando && elegida === o ? <Loader2 className="animate-spin" /> : <RotateCcw />}
+            {o}
+          </Button>
+        ))}
+      </div>
+      <p className="text-[11px] text-muted-foreground">
+        ¿No está la correcta? Usa «Corregir» para cambiar la versión u otro dato y volver a cotizar.
+      </p>
+    </div>
+  );
+}
+
 function Detalle({ s }: { s: SolicitudVista }) {
   const r = s.resultado;
+  const versiones = s.ramo === "AUTOS" && s.estado === "ERROR" ? opcionesDeVersion(s.error) : null;
   return (
     <div className="space-y-4 border-t px-4 py-4 text-sm">
       {r ? (
@@ -162,8 +224,15 @@ function Detalle({ s }: { s: SolicitudVista }) {
           desde {s.datos.vigenciaInicio}
         </p>
       )}
-      {(s.tienePdf || r) && (
+      {(s.tienePdf || r || (!s.grupoId && s.estado !== "COTIZANDO")) && (
         <div className="flex flex-wrap gap-2">
+          {!s.grupoId && s.estado !== "COTIZANDO" && (
+            <Button asChild variant="outline" size="sm">
+              <Link href={enlaceCorregir(s.ramo, s.id)}>
+                <PencilLine /> Corregir y volver a cotizar
+              </Link>
+            </Button>
+          )}
           {r && (
             <Button asChild variant="outline" size="sm">
               <a href={`/cotizador/${s.id}/pdf`} download>
@@ -181,7 +250,7 @@ function Detalle({ s }: { s: SolicitudVista }) {
         </div>
       )}
       {s.datos.notas && <p className="text-xs"><span className="text-muted-foreground">Extras pedidos: </span>{s.datos.notas}</p>}
-      {s.error && <p className="text-xs text-destructive">{s.error}</p>}
+      {versiones ? <ElegirVersion s={s} opciones={versiones} /> : s.error && <p className="text-xs text-destructive">{s.error}</p>}
       <p className="text-[11px] text-muted-foreground">
         Precio de la aseguradora al momento de cotizar; puede cambiar al emitir.
         {s.pedidaPor && ` Pedida por ${s.pedidaPor}.`}
@@ -338,7 +407,8 @@ export function ListaCotizaciones({ solicitudes }: { solicitudes: SolicitudVista
 
   /** Renglón de una solicitud. En un comparativo el título es la aseguradora (el auto va arriba). */
   const fila = (s: SolicitudVista, enGrupo: boolean, mejor: boolean, actual: PolizaActual | null = null) => {
-    const est = ESTADO[s.estado];
+    const faltaVersion = s.ramo === "AUTOS" && s.estado === "ERROR" && opcionesDeVersion(s.error) !== null;
+    const est = faltaVersion ? { etiqueta: "Elige la versión", clase: "border-warning/30 bg-warning/10 text-warning" } : ESTADO[s.estado];
     const abiertaEsta = abierta === s.id;
     return (
       <div key={s.id} className={cn(!enGrupo && "rounded-lg border", enGrupo && "border-t first:border-t-0")}>
@@ -457,7 +527,16 @@ export function ListaCotizaciones({ solicitudes }: { solicitudes: SolicitudVista
                       {hora.format(new Date(primera.createdAt))}
                     </p>
                   </div>
-                  {(listas >= 2 || (actual && listas >= 1)) && <BotonComparativo solicitudes={g.solicitudes} />}
+                  <div className="flex shrink-0 flex-wrap gap-2">
+                    {!g.solicitudes.every((s) => s.estado === "COTIZANDO") && (
+                      <Button asChild variant="ghost" size="sm" title="Cambiar los datos y volver a cotizar">
+                        <Link href={enlaceCorregir(primera.ramo, primera.id)}>
+                          <PencilLine /> Corregir
+                        </Link>
+                      </Button>
+                    )}
+                    {(listas >= 2 || (actual && listas >= 1)) && <BotonComparativo solicitudes={g.solicitudes} />}
+                  </div>
                 </div>
                 {actual && <FilaActual p={actual} />}
                 {g.solicitudes.map((s, i) => fila(s, true, i === 0 && listas > 1 && s.resultado !== null, actual))}

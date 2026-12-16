@@ -1,7 +1,9 @@
 "use client";
 
 import * as React from "react";
-import { Loader2, Plus, Send, Trash2, TriangleAlert } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Loader2, Plus, RotateCcw, Send, Trash2, TriangleAlert, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { Campo, Opciones } from "@/components/cotizador/formulario-cotizacion";
@@ -10,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { crearSolicitudCotizacion } from "@/lib/cotizador/actions";
+import { crearSolicitudCotizacion, recotizarSolicitudes } from "@/lib/cotizador/actions";
 import type { AseguradoraDelRamo } from "@/lib/cotizador/aseguradoras";
 import {
   ADICIONALES_GMM,
@@ -23,6 +25,7 @@ import {
   MAX_ASEGURADOS,
   NIVELES_PLAN,
   type AdicionalGMM,
+  type DatosCotizacionGMM,
   type EstadoMx,
   type NivelPlan,
   type Parentesco,
@@ -47,20 +50,43 @@ const opcionMonto = (valores: number[], etiquetaPortal: string) => [
 ];
 
 /** Formulario de Gastos Médicos Mayores: asegurados, domicilio, plan y coberturas. */
-export function FormularioGMM({ hoy, aseguradoras: opciones }: { hoy: string; aseguradoras: AseguradoraDelRamo[] }) {
-  const [marcadas, setAseguradoras] = React.useState<string[]>(() => opciones.filter((a) => a.canal === "ROBOT").map((a) => a.clave));
+/** Una cotización de GMM ya pedida que se abre en el formulario para corregirla y volver a cotizarla. */
+export type CorreccionGMM = { id: string; datos: DatosCotizacionGMM; aseguradoras: string[] };
+
+const monto = (n: number | null) => (n === null ? RECOMENDADA : String(n));
+
+/**
+ * Formulario de Gastos Médicos Mayores: asegurados, domicilio, plan y coberturas. Con `correccion` abre
+ * los datos de una ya pedida y, al enviar, la vuelve a cotizar en su mismo comparativo.
+ */
+export function FormularioGMM({
+  hoy,
+  aseguradoras: opciones,
+  correccion = null,
+}: {
+  hoy: string;
+  aseguradoras: AseguradoraDelRamo[];
+  correccion?: CorreccionGMM | null;
+}) {
+  const router = useRouter();
+  const d = correccion?.datos;
+  const [marcadas, setAseguradoras] = React.useState<string[]>(() =>
+    correccion ? correccion.aseguradoras : opciones.filter((a) => a.canal === "ROBOT").map((a) => a.clave)
+  );
   const aseguradoras = marcadas.filter((k) => opciones.some((a) => a.clave === k && a.canal === "ROBOT"));
-  const [asegurados, setAsegurados] = React.useState<AseguradoForm[]>([titularVacio]);
-  const [codigoPostal, setCodigoPostal] = React.useState("");
-  const [estado, setEstado] = React.useState<EstadoMx | "">("");
-  const [municipio, setMunicipio] = React.useState("");
-  const [plan, setPlan] = React.useState<NivelPlan>(GMM_PREDETERMINADO.plan);
-  const [sumaAsegurada, setSuma] = React.useState<string>(RECOMENDADA);
-  const [deducible, setDeducible] = React.useState<string>(RECOMENDADA);
-  const [coaseguro, setCoaseguro] = React.useState<string>(String(GMM_PREDETERMINADO.coaseguro));
-  const [adicionales, setAdicionales] = React.useState<AdicionalGMM[]>([]);
-  const [formaPago, setFormaPago] = React.useState<FormaPago>(GMM_PREDETERMINADO.formaPago);
-  const [notas, setNotas] = React.useState("");
+  const [asegurados, setAsegurados] = React.useState<AseguradoForm[]>(() =>
+    d ? d.asegurados.map((a) => ({ parentesco: a.parentesco, nombre: a.nombre ?? "", fechaNacimiento: a.fechaNacimiento, sexo: a.sexo ?? "" })) : [titularVacio]
+  );
+  const [codigoPostal, setCodigoPostal] = React.useState(d?.codigoPostal ?? "");
+  const [estado, setEstado] = React.useState<EstadoMx | "">(d?.estado ?? "");
+  const [municipio, setMunicipio] = React.useState(d?.municipio ?? "");
+  const [plan, setPlan] = React.useState<NivelPlan>(d?.plan ?? GMM_PREDETERMINADO.plan);
+  const [sumaAsegurada, setSuma] = React.useState<string>(d ? monto(d.sumaAsegurada) : RECOMENDADA);
+  const [deducible, setDeducible] = React.useState<string>(d ? monto(d.deducible) : RECOMENDADA);
+  const [coaseguro, setCoaseguro] = React.useState<string>(d ? monto(d.coaseguro) : String(GMM_PREDETERMINADO.coaseguro));
+  const [adicionales, setAdicionales] = React.useState<AdicionalGMM[]>(d?.adicionales ?? []);
+  const [formaPago, setFormaPago] = React.useState<FormaPago>(d?.formaPago ?? GMM_PREDETERMINADO.formaPago);
+  const [notas, setNotas] = React.useState(d?.notas ?? "");
   const [error, setError] = React.useState<string | null>(null);
   const [enviando, startEnvio] = React.useTransition();
 
@@ -80,7 +106,8 @@ export function FormularioGMM({ hoy, aseguradoras: opciones }: { hoy: string; as
     e.preventDefault();
     setError(null);
     startEnvio(async () => {
-      const r = await crearSolicitudCotizacion({
+      const r = await (correccion ? recotizarSolicitudes : crearSolicitudCotizacion)({
+        ...(correccion ? { corregir: correccion.id } : {}),
         ramo: "GMM",
         aseguradoras,
         asegurados: asegurados.map((a) => ({ ...a, sexo: a.sexo || null })),
@@ -100,9 +127,14 @@ export function FormularioGMM({ hoy, aseguradoras: opciones }: { hoy: string; as
         return;
       }
       const nombres = opciones.filter((a) => aseguradoras.includes(a.clave)).map((a) => a.nombre);
-      toast.success(nombres.length > 1 ? `Enviada a ${nombres.length} aseguradoras` : "Cotización enviada al robot", {
-        description: `Gastos médicos en ${nombres.join(", ")}.`,
-      });
+      toast.success(
+        correccion ? "Se vuelve a cotizar con los datos corregidos" : nombres.length > 1 ? `Enviada a ${nombres.length} aseguradoras` : "Cotización enviada al robot",
+        { description: `Gastos médicos en ${nombres.join(", ")}.` }
+      );
+      if (correccion) {
+        router.replace("/cotizador?ramo=gmm", { scroll: false });
+        return;
+      }
       setAsegurados([titularVacio]);
       setAdicionales([]);
       setNotas("");
@@ -110,13 +142,21 @@ export function FormularioGMM({ hoy, aseguradoras: opciones }: { hoy: string; as
   }
 
   return (
-    <Card>
+    <Card id="formulario" className={cn("scroll-mt-4", correccion && "border-primary/50")}>
       <CardHeader>
-        <CardTitle className="text-base">Nueva cotización de gastos médicos</CardTitle>
+        <CardTitle className="text-base">{correccion ? "Corregir y volver a cotizar" : "Nueva cotización de gastos médicos"}</CardTitle>
         <CardDescription>
-          Captura a cada asegurado con su fecha de nacimiento y sexo (de ahí sale la edad que piden las aseguradoras), el
-          domicilio del titular y el plan.
+          {correccion
+            ? "Estos son los datos con que se pidió. Cambia lo que haga falta y se vuelve a cotizar en el mismo comparativo: las aseguradoras marcadas se cotizan de nuevo y las demás se quedan como están."
+            : "Captura a cada asegurado con su fecha de nacimiento y sexo (de ahí sale la edad que piden las aseguradoras), el domicilio del titular y el plan."}
         </CardDescription>
+        {correccion && (
+          <Button asChild variant="outline" size="sm" className="w-fit">
+            <Link href="/cotizador?ramo=gmm" scroll={false}>
+              <X /> No corregir, hacer una nueva
+            </Link>
+          </Button>
+        )}
       </CardHeader>
       <CardContent>
         <form onSubmit={enviar} className="space-y-6" noValidate>
@@ -278,8 +318,12 @@ export function FormularioGMM({ hoy, aseguradoras: opciones }: { hoy: string; as
 
           <div className="flex justify-end">
             <Button type="submit" disabled={enviando || aseguradoras.length === 0}>
-              {enviando ? <Loader2 className="animate-spin" /> : <Send />}
-              {aseguradoras.length > 1 ? `Cotizar en ${aseguradoras.length} aseguradoras` : "Enviar a cotizar"}
+              {enviando ? <Loader2 className="animate-spin" /> : correccion ? <RotateCcw /> : <Send />}
+              {correccion
+                ? `Volver a cotizar${aseguradoras.length > 1 ? ` en ${aseguradoras.length} aseguradoras` : ""}`
+                : aseguradoras.length > 1
+                  ? `Cotizar en ${aseguradoras.length} aseguradoras`
+                  : "Enviar a cotizar"}
             </Button>
           </div>
         </form>

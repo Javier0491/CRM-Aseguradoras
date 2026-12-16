@@ -1,8 +1,10 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 
-import { getAdmin, getUsuarioCrm } from "@/lib/auth/dal";
+import { getAlmacen } from "@/lib/archivos/almacen";
+import { getAdmin, getUsuarioCrm, type UsuarioSesion } from "@/lib/auth/dal";
 import { registrarBitacora } from "@/lib/bitacora/registrar";
 import {
   canalDe,
@@ -14,25 +16,30 @@ import {
 } from "@/lib/cotizador/aseguradoras";
 import { generarLlave, hashLlave } from "@/lib/cotizador/llave";
 import { ASEGURADORAS_GMM, validarDatosGMM } from "@/lib/cotizador/gmm";
-import { leerReporteRobot, validarAseguradoras, validarDatosCotizacion, validarSobreClaves } from "@/lib/cotizador/reglas";
+import { opcionesDeVersion } from "@/lib/cotizador/corregir";
+import {
+  leerReporteRobot,
+  validarAseguradoras,
+  validarDatosCotizacion,
+  validarSobreClaves,
+  type DatosCotizacionAuto,
+} from "@/lib/cotizador/reglas";
 import { CLAVES_ROBOT } from "@/lib/cotizador/robot";
 import { db } from "@/lib/db";
-import type { Prisma } from "@/lib/generated/prisma/client";
+import { Prisma } from "@/lib/generated/prisma/client";
 
 type Resultado = { ok: true } | { ok: false; error: string };
 
 /** Máximo de solicitudes en espera por agencia: evita llenar la fila por un doble clic repetido. */
 const MAX_EN_ESPERA = 30;
 
+type Envio = { ramo: RamoCotizador; solicitudes: { aseguradora: string }[] };
+
 /**
- * Multicotizador: pide la misma cotización a varias aseguradoras. Crea una solicitud PENDIENTE por
- * aseguradora, todas con el mismo grupo para compararlas; el robot (o la API, cuando exista) las
- * resuelve una por una. `entrada` lleva los datos del formulario más `aseguradoras: string[]` y
- * `ramo` ("AUTOS" si no viene; "GMM" para gastos médicos).
+ * Valida lo que manda el formulario: el ramo, las aseguradoras (encendidas y con robot) y los datos
+ * para cada una. `entrada` lleva los datos más `aseguradoras: string[]` y `ramo` ("AUTOS" si no viene).
  */
-export async function crearSolicitudCotizacion(entrada: unknown): Promise<Resultado> {
-  const user = await getUsuarioCrm();
-  if (!user) return { ok: false, error: "Tu sesión venció. Vuelve a iniciar sesión." };
+async function validarEnvio(user: UsuarioSesion, entrada: unknown): Promise<({ ok: true } & Envio) | { ok: false; error: string }> {
   if (typeof entrada !== "object" || entrada === null) return { ok: false, error: "Datos inválidos." };
   const { aseguradoras, ramo: ramoEntrada } = entrada as { aseguradoras?: unknown; ramo?: unknown };
   const ramo = ramoEntrada === undefined || ramoEntrada === "AUTOS" ? "AUTOS" : ramoEntrada === "GMM" ? "GMM" : null;
@@ -54,13 +61,30 @@ export async function crearSolicitudCotizacion(entrada: unknown): Promise<Result
     if (canal === null) return { ok: false, error: `${nombreAseguradora(aseguradora)} está apagada en Conexiones.` };
     if (canal !== "ROBOT") return { ok: false, error: `La API de ${nombreAseguradora(aseguradora)} todavía no cotiza.` };
   }
+  return { ok: true, ramo, solicitudes };
+}
 
-  const enEspera = await db.solicitudCotizacion.count({
-    where: { agenciaId: user.agenciaId, estado: { in: ["PENDIENTE", "COTIZANDO"] } },
-  });
-  if (enEspera + solicitudes.length > MAX_EN_ESPERA) {
-    return { ok: false, error: `Ya hay ${enEspera} cotizaciones en espera. Espera a que el robot avance.` };
-  }
+/** ¿Caben `nuevas` solicitudes más en la fila de la agencia? */
+async function hayLugar(agenciaId: string, nuevas: number): Promise<Resultado> {
+  const enEspera = await db.solicitudCotizacion.count({ where: { agenciaId, estado: { in: ["PENDIENTE", "COTIZANDO"] } } });
+  return enEspera + nuevas > MAX_EN_ESPERA
+    ? { ok: false, error: `Ya hay ${enEspera} cotizaciones en espera. Espera a que el robot avance.` }
+    : { ok: true };
+}
+
+/**
+ * Multicotizador: pide la misma cotización a varias aseguradoras. Crea una solicitud PENDIENTE por
+ * aseguradora, todas con el mismo grupo para compararlas; el robot (o la API, cuando exista) las
+ * resuelve una por una.
+ */
+export async function crearSolicitudCotizacion(entrada: unknown): Promise<Resultado> {
+  const user = await getUsuarioCrm();
+  if (!user) return { ok: false, error: "Tu sesión venció. Vuelve a iniciar sesión." };
+  const envio = await validarEnvio(user, entrada);
+  if (!envio.ok) return envio;
+  const { ramo, solicitudes } = envio;
+  const lugar = await hayLugar(user.agenciaId, solicitudes.length);
+  if (!lugar.ok) return lugar;
 
   const grupoId = solicitudes.length > 1 ? crypto.randomUUID() : null;
   await db.solicitudCotizacion.createMany({
@@ -75,6 +99,112 @@ export async function crearSolicitudCotizacion(entrada: unknown): Promise<Result
   });
   revalidatePath("/cotizador");
   return { ok: true };
+}
+
+/** Lo que se borra de una solicitud al volver a cotizarla: el precio, el error y el PDF anteriores. */
+const DE_NUEVO = {
+  estado: "PENDIENTE",
+  resultado: Prisma.DbNull,
+  error: null,
+  tomadaAt: null,
+  terminadaAt: null,
+  pdfClave: null,
+  pdfBytes: null,
+} as const;
+
+/** Borra del almacén, después de responder, los PDF oficiales que quedaron sin solicitud. */
+function borrarPdfsDespues(claves: (string | null)[]) {
+  const sobran = claves.filter((c): c is string => Boolean(c));
+  if (sobran.length === 0) return;
+  after(() => getAlmacen().eliminar(sobran).catch((e) => console.error("[cotizador/corregir] no se borraron PDF", e instanceof Error ? e.message : e)));
+}
+
+/**
+ * Corrige los datos de un envío y lo vuelve a cotizar: `entrada` es lo mismo que en
+ * crearSolicitudCotizacion más `corregir`, el id de cualquier solicitud del envío. Las aseguradoras
+ * marcadas se cotizan otra vez con los datos nuevos (si no estaban en el envío, se agregan); las que no
+ * se marcaron se quedan como estaban.
+ */
+export async function recotizarSolicitudes(entrada: unknown): Promise<Resultado> {
+  const user = await getUsuarioCrm();
+  if (!user) return { ok: false, error: "Tu sesión venció. Vuelve a iniciar sesión." };
+  const corregir = typeof entrada === "object" && entrada !== null ? (entrada as { corregir?: unknown }).corregir : undefined;
+  if (typeof corregir !== "string" || !/^[a-z0-9]{10,40}$/i.test(corregir)) return { ok: false, error: "Datos inválidos." };
+  const envio = await validarEnvio(user, entrada);
+  if (!envio.ok) return envio;
+
+  const visibles = { agenciaId: user.agenciaId, ...(user.soloSuCartera ? { creadoPorId: user.id } : {}) };
+  const base = await db.solicitudCotizacion.findFirst({ where: { id: corregir, ...visibles }, select: { grupoId: true, ramo: true } });
+  if (!base) return { ok: false, error: "Esa cotización ya no existe." };
+  if (base.ramo !== envio.ramo) return { ok: false, error: "Esa cotización es de otro ramo." };
+  const actuales = await db.solicitudCotizacion.findMany({
+    where: base.grupoId ? { grupoId: base.grupoId, ...visibles } : { id: corregir, ...visibles },
+    select: { id: true, aseguradora: true, estado: true, pdfClave: true },
+  });
+
+  const porAseguradora = new Map(actuales.map((a) => [a.aseguradora, a]));
+  const ocupada = envio.solicitudes.find((d) => porAseguradora.get(d.aseguradora)?.estado === "COTIZANDO");
+  if (ocupada) {
+    return { ok: false, error: `El robot está cotizando ${nombreAseguradora(ocupada.aseguradora)} en este momento: espera a que termine o cancélala.` };
+  }
+  const yaEnFila = envio.solicitudes.filter((d) => porAseguradora.get(d.aseguradora)?.estado === "PENDIENTE").length;
+  const lugar = await hayLugar(user.agenciaId, envio.solicitudes.length - yaEnFila);
+  if (!lugar.ok) return lugar;
+
+  const nuevas = envio.solicitudes.filter((d) => !porAseguradora.has(d.aseguradora));
+  const grupoId = base.grupoId ?? (actuales.length + nuevas.length > 1 ? crypto.randomUUID() : null);
+  const reemplazadas = envio.solicitudes.flatMap((d) => porAseguradora.get(d.aseguradora) ?? []);
+  await db.$transaction([
+    ...reemplazadas.map((a) =>
+      db.solicitudCotizacion.update({
+        where: { id: a.id },
+        data: { ...DE_NUEVO, datos: envio.solicitudes.find((d) => d.aseguradora === a.aseguradora) as unknown as Prisma.InputJsonValue },
+      })
+    ),
+    ...(grupoId && !base.grupoId ? [db.solicitudCotizacion.updateMany({ where: { id: corregir, ...visibles }, data: { grupoId } })] : []),
+    ...(nuevas.length > 0
+      ? [
+          db.solicitudCotizacion.createMany({
+            data: nuevas.map((datos) => ({
+              agenciaId: user.agenciaId,
+              aseguradora: datos.aseguradora,
+              ramo: envio.ramo,
+              datos: datos as unknown as Prisma.InputJsonValue,
+              creadoPorId: user.id,
+              grupoId,
+            })),
+          }),
+        ]
+      : []),
+  ]);
+  borrarPdfsDespues(reemplazadas.map((a) => a.pdfClave));
+  revalidatePath("/cotizador");
+  return { ok: true };
+}
+
+/**
+ * Cuando el portal tiene varias versiones del auto y el robot no supo cuál, se elige una de las que
+ * dio la aseguradora y esa solicitud vuelve a la fila (las de otras aseguradoras no cambian: cada una
+ * nombra sus versiones a su manera).
+ */
+export async function elegirVersionCotizacion(id: unknown, version: unknown): Promise<Resultado> {
+  const user = await getUsuarioCrm();
+  if (!user) return { ok: false, error: "Tu sesión venció. Vuelve a iniciar sesión." };
+  if (typeof id !== "string" || typeof version !== "string") return { ok: false, error: "Datos inválidos." };
+  const s = await db.solicitudCotizacion.findFirst({
+    where: { id, agenciaId: user.agenciaId, ramo: "AUTOS", estado: "ERROR", ...(user.soloSuCartera ? { creadoPorId: user.id } : {}) },
+    select: { datos: true, error: true },
+  });
+  if (!s) return { ok: false, error: "Esa cotización ya no espera versión." };
+  // Solo una de las que ofreció el portal: así el robot la encuentra tal cual.
+  if (!opcionesDeVersion(s.error)?.includes(version)) return { ok: false, error: "Esa versión no está entre las que dio la aseguradora." };
+  const datos = s.datos as unknown as DatosCotizacionAuto;
+  const { count } = await db.solicitudCotizacion.updateMany({
+    where: { id, estado: "ERROR" },
+    data: { ...DE_NUEVO, datos: { ...datos, vehiculo: { ...datos.vehiculo, version } } as unknown as Prisma.InputJsonValue },
+  });
+  revalidatePath("/cotizador");
+  return count === 1 ? { ok: true } : { ok: false, error: "Esa cotización ya no espera versión." };
 }
 
 /** Cancela una solicitud que todavía no termina. Quien solo ve su cartera, solo las suyas. */

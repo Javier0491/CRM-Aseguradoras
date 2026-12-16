@@ -1,7 +1,9 @@
 "use client";
 
 import * as React from "react";
-import { FileScan, FileStack, Loader2, Scale, Send, TriangleAlert, X } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { FileScan, FileStack, Loader2, RotateCcw, Scale, Send, TriangleAlert, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -12,7 +14,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
-import { crearSolicitudCotizacion } from "@/lib/cotizador/actions";
+import { crearSolicitudCotizacion, recotizarSolicitudes } from "@/lib/cotizador/actions";
 import type { AseguradoraDelRamo } from "@/lib/cotizador/aseguradoras";
 import { loMejorDeLasDos } from "@/lib/cotizador/igualar";
 import type { LecturaDocumentosAuto, LecturaPolizaAuto } from "@/lib/cotizador/lector";
@@ -35,6 +37,7 @@ import {
   TIPOS_VEHICULO,
   VALORES_VEHICULO,
   type CampoSumaAuto,
+  type DatosCotizacionAuto,
   type Extra,
   type FormaPago,
   type Paquete,
@@ -117,24 +120,71 @@ export function Opciones<T extends string>({
   );
 }
 
-/** Formulario para pedir una cotización de auto: se puede prellenar leyendo la INE y la tarjeta con IA. */
-export function FormularioCotizacion({ hoy, aseguradoras: opciones }: { hoy: string; aseguradoras: AseguradoraDelRamo[] }) {
-  // De inicio, todas las que se pueden cotizar por robot (las de API llegarán cuando se conecten).
+/** Una cotización ya pedida que se abre en el formulario para corregir sus datos y volver a cotizarla. */
+export type CorreccionAuto = { id: string; datos: DatosCotizacionAuto; aseguradoras: string[] };
+
+/** Los datos guardados de una solicitud, como los usa el formulario. */
+function desdeDatos(d: DatosCotizacionAuto): { vehiculo: typeof vacio.vehiculo; conductor: typeof vacio.conductor } {
+  return {
+    vehiculo: {
+      anio: String(d.vehiculo.anio),
+      marca: d.vehiculo.marca,
+      modelo: d.vehiculo.modelo,
+      version: d.vehiculo.version,
+      transmision: d.vehiculo.transmision,
+      serie: d.vehiculo.serie ?? "",
+      placas: d.vehiculo.placas ?? "",
+      tipo: d.vehiculo.tipo ?? vacio.vehiculo.tipo,
+      procedencia: d.vehiculo.procedencia ?? vacio.vehiculo.procedencia,
+      valor: d.vehiculo.valor ?? vacio.vehiculo.valor,
+    },
+    conductor: {
+      nombre: d.conductor.nombre ?? "",
+      fechaNacimiento: d.conductor.fechaNacimiento ?? "",
+      sexo: d.conductor.sexo ?? "",
+      codigoPostal: d.conductor.codigoPostal,
+      municipio: d.conductor.municipio ?? "",
+    },
+  };
+}
+
+/**
+ * Formulario para pedir una cotización de auto: se puede prellenar leyendo la INE y la tarjeta con IA.
+ * Con `correccion` abre los datos de una ya pedida y, al enviar, la vuelve a cotizar en su mismo comparativo.
+ */
+export function FormularioCotizacion({
+  hoy,
+  aseguradoras: opciones,
+  correccion = null,
+}: {
+  hoy: string;
+  aseguradoras: AseguradoraDelRamo[];
+  correccion?: CorreccionAuto | null;
+}) {
+  const router = useRouter();
+  const inicial = correccion ? desdeDatos(correccion.datos) : vacio;
+  // De inicio, todas las que se pueden cotizar por robot (las de API llegarán cuando se conecten); al
+  // corregir, las del comparativo.
   const [marcadas, setAseguradoras] = React.useState<string[]>(() =>
-    opciones.filter((a) => a.canal === "ROBOT").map((a) => a.clave)
+    correccion ? correccion.aseguradoras : opciones.filter((a) => a.canal === "ROBOT").map((a) => a.clave)
   );
   // Si un administrador apaga una aseguradora mientras el formulario está abierto, deja de contar.
   const aseguradoras = marcadas.filter((k) => opciones.some((a) => a.clave === k && a.canal === "ROBOT"));
-  const [vehiculo, setVehiculo] = React.useState(vacio.vehiculo);
-  const [conductor, setConductor] = React.useState(vacio.conductor);
-  const [coberturas, setCoberturas] = React.useState(COBERTURAS_PREDETERMINADAS);
-  const [formaPago, setFormaPago] = React.useState<FormaPago>("CONTADO");
-  const [notas, setNotas] = React.useState("");
-  const [tipoPersona, setTipoPersona] = React.useState<TipoPersona>("FISICA");
-  const [vigenciaInicio, setVigenciaInicio] = React.useState(hoy);
+  const [vehiculo, setVehiculo] = React.useState(inicial.vehiculo);
+  const [conductor, setConductor] = React.useState(inicial.conductor);
+  const [coberturas, setCoberturas] = React.useState(() =>
+    correccion ? { ...COBERTURAS_PREDETERMINADAS, ...correccion.datos.coberturas } : COBERTURAS_PREDETERMINADAS
+  );
+  const [formaPago, setFormaPago] = React.useState<FormaPago>(correccion?.datos.formaPago ?? "CONTADO");
+  const [notas, setNotas] = React.useState(correccion?.datos.notas ?? "");
+  const [tipoPersona, setTipoPersona] = React.useState<TipoPersona>(correccion?.datos.tipoPersona ?? "FISICA");
+  // Una vigencia que ya pasó no se puede volver a pedir: va la de hoy.
+  const [vigenciaInicio, setVigenciaInicio] = React.useState(
+    correccion && correccion.datos.vigenciaInicio >= hoy ? correccion.datos.vigenciaInicio : hoy
+  );
   const [avisosLectura, setAvisosLectura] = React.useState<string[]>([]);
   /** Póliza o cotización que el cliente ya tiene: se iguala («lo mejor de las dos») y va al comparativo. */
-  const [polizaActual, setPolizaActual] = React.useState<PolizaActual | null>(null);
+  const [polizaActual, setPolizaActual] = React.useState<PolizaActual | null>(correccion?.datos.polizaActual ?? null);
   const [cambiosIgualacion, setCambiosIgualacion] = React.useState<string[]>([]);
   const [error, setError] = React.useState<string | null>(null);
   const [leyendo, setLeyendo] = React.useState<null | "documentos" | "poliza">(null);
@@ -273,7 +323,8 @@ export function FormularioCotizacion({ hoy, aseguradoras: opciones }: { hoy: str
     e.preventDefault();
     setError(null);
     startEnvio(async () => {
-      const r = await crearSolicitudCotizacion({
+      const r = await (correccion ? recotizarSolicitudes : crearSolicitudCotizacion)({
+        ...(correccion ? { corregir: correccion.id } : {}),
         aseguradoras,
         vehiculo: { ...vehiculo, anio: Number(vehiculo.anio) },
         conductor: { ...conductor, sexo: conductor.sexo || null },
@@ -289,9 +340,14 @@ export function FormularioCotizacion({ hoy, aseguradoras: opciones }: { hoy: str
         return;
       }
       const nombres = opciones.filter((a) => aseguradoras.includes(a.clave)).map((a) => a.nombre);
-      toast.success(nombres.length > 1 ? `Enviada a ${nombres.length} aseguradoras` : "Cotización enviada al robot", {
-        description: `${vehiculo.marca} ${vehiculo.modelo} ${vehiculo.anio} en ${nombres.join(", ")}.`,
-      });
+      toast.success(
+        correccion ? "Se vuelve a cotizar con los datos corregidos" : nombres.length > 1 ? `Enviada a ${nombres.length} aseguradoras` : "Cotización enviada al robot",
+        { description: `${vehiculo.marca} ${vehiculo.modelo} ${vehiculo.anio} en ${nombres.join(", ")}.` }
+      );
+      if (correccion) {
+        router.replace("/cotizador", { scroll: false });
+        return;
+      }
       setVehiculo(vacio.vehiculo);
       setConductor(vacio.conductor);
       setCoberturas(COBERTURAS_PREDETERMINADAS);
@@ -324,13 +380,21 @@ export function FormularioCotizacion({ hoy, aseguradoras: opciones }: { hoy: str
   );
 
   return (
-    <Card>
+    <Card id="formulario" className={cn("scroll-mt-4", correccion && "border-primary/50")}>
       <CardHeader>
-        <CardTitle className="text-base">Nueva cotización de auto</CardTitle>
+        <CardTitle className="text-base">{correccion ? "Corregir y volver a cotizar" : "Nueva cotización de auto"}</CardTitle>
         <CardDescription>
-          Escribe los datos del auto y el código postal, o sube la tarjeta de circulación (y la INE si la tienes)
-          para llenarlos solos.
+          {correccion
+            ? "Estos son los datos con que se pidió. Cambia lo que haga falta (la versión, el código postal…) y se vuelve a cotizar en el mismo comparativo: las aseguradoras marcadas se cotizan de nuevo y las demás se quedan como están."
+            : "Escribe los datos del auto y el código postal, o sube la tarjeta de circulación (y la INE si la tienes) para llenarlos solos."}
         </CardDescription>
+        {correccion && (
+          <Button asChild variant="outline" size="sm" className="w-fit">
+            <Link href="/cotizador" scroll={false}>
+              <X /> No corregir, hacer una nueva
+            </Link>
+          </Button>
+        )}
       </CardHeader>
       <CardContent>
         <form onSubmit={enviar} className="space-y-6" noValidate>
@@ -664,8 +728,12 @@ export function FormularioCotizacion({ hoy, aseguradoras: opciones }: { hoy: str
 
           <div className="flex justify-end">
             <Button type="submit" disabled={enviando || leyendo !== null || aseguradoras.length === 0}>
-              {enviando ? <Loader2 className="animate-spin" /> : <Send />}
-              {aseguradoras.length > 1 ? `Cotizar en ${aseguradoras.length} aseguradoras` : "Enviar a cotizar"}
+              {enviando ? <Loader2 className="animate-spin" /> : correccion ? <RotateCcw /> : <Send />}
+              {correccion
+                ? `Volver a cotizar${aseguradoras.length > 1 ? ` en ${aseguradoras.length} aseguradoras` : ""}`
+                : aseguradoras.length > 1
+                  ? `Cotizar en ${aseguradoras.length} aseguradoras`
+                  : "Enviar a cotizar"}
             </Button>
           </div>
         </form>

@@ -56,7 +56,8 @@ export const ddmmaaaa = (iso) => iso.split("-").reverse().join("/");
 /**
  * Elige de una lista de opciones del portal la que mejor coincide con la versión pedida. Devuelve
  * { elegida, empatadas } — si no hay una clara, `elegida` es null y el robot devuelve las opciones al
- * ejecutivo en vez de adivinar.
+ * ejecutivo en vez de adivinar. Entre empatadas, si solo una trae nada más palabras de la pedida (el
+ * ejecutivo la eligió de las que dio el portal), va esa aunque otra más larga tenga las mismas palabras.
  */
 export function mejorOpcion(opciones, buscado, { transmision } = {}) {
   const palabras = normalizar(buscado).split(" ").filter(Boolean);
@@ -73,5 +74,10 @@ export function mejorOpcion(opciones, buscado, { transmision } = {}) {
   puntuadas.sort((a, b) => b.puntos - a.puntos);
   const max = puntuadas[0]?.puntos ?? 0;
   const empatadas = puntuadas.filter((p) => p.puntos === max).map((p) => p.texto);
+  if (max > 0 && empatadas.length > 1) {
+    const pedidas = new Set(palabras);
+    const contenidas = empatadas.filter((t) => normalizar(t).split(" ").filter(Boolean).every((p) => pedidas.has(p)));
+    if (contenidas.length === 1) return { elegida: contenidas[0], empatadas, puntuadas };
+  }
   return { elegida: max > 0 && empatadas.length === 1 ? empatadas[0] : null, empatadas, puntuadas };
 }
