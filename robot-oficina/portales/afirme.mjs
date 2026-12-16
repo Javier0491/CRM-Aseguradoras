@@ -37,10 +37,12 @@ async function cerrarAvisoCorreo(page) {
 async function estaDentro(page) {
   if (!page.url().startsWith(CERCANIA)) return false;
   if ((await page.locator("input[type=password]").filter({ visible: true }).count().catch(() => 1)) > 0) return false;
+  // El menú lateral se esconde si la ventana es angosta: basta con que la opción exista o con el saludo
+  // del portal («bienvenido a tu Portal Cercanía»), aunque no se vea.
+  const opcion = await page.getByText("Cotización y Emisión", { exact: true }).count().catch(() => 0);
+  if (opcion > 0) return true;
   return page
-    .getByText("Cotización y Emisión", { exact: true })
-    .first()
-    .isVisible()
+    .evaluate(() => /bienvenid[oa] a tu Portal Cercan/i.test(document.body?.innerText ?? ""))
     .catch(() => false);
 }
 

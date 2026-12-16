@@ -26,6 +26,7 @@
 import { ErrorCotizacion, SesionCerrada, aNumero, esperar, mejorOpcion, normalizar } from "../lib/pagina.mjs";
 import { camposUsuario, entrarConFormulario } from "../lib/entrada.mjs";
 import { elegirMarca, elegirTipo } from "../lib/vehiculo.mjs";
+import { leerClaves } from "../lib/claves.mjs";
 
 const SMART = "https://smartoffice.hdi.com.mx";
 const AUTOS = "https://autos.hdi.com.mx";
@@ -86,13 +87,47 @@ const donde = (p) => {
   }
 };
 
+/**
+ * Desde 2026-12 el cotizador de autos (autos.hdi.com.mx) tiene su propia pantalla de entrada («Cotizador
+ * Autos»: #UserName, #Password, #Login) aunque SmartOffice esté abierto. Si aparece, se escriben las mismas
+ * claves de HDI guardadas en ZenSecure. Devuelve null si entró, o qué pasó.
+ */
+async function entrarAlCotizador(page) {
+  const usuario = page.locator("#UserName");
+  if (!(await usuario.isVisible().catch(() => false))) return "no está la pantalla de entrada del cotizador";
+  const claves = leerClaves("HDI");
+  if (!claves?.usuario || !claves?.contrasena) return "el cotizador pide usuario y contraseña y no hay claves de HDI guardadas";
+  await usuario.fill("");
+  await usuario.pressSequentially(String(claves.usuario), { delay: 40 });
+  await page.locator("#Password").fill("");
+  await page.locator("#Password").pressSequentially(String(claves.contrasena), { delay: 40 });
+  await page.waitForTimeout(400);
+  await page.locator("#Login").click({ timeout: 10_000 }).catch(() => page.locator("#Password").press("Enter"));
+  for (let i = 0; i < 30; i++) {
+    await page.waitForTimeout(1000);
+    if (!page.url().includes("/Paginas/Login/")) return null;
+  }
+  const aviso = await page
+    .evaluate(() =>
+      [...document.querySelectorAll(".alert, .error, .text-danger, .swal2-popup, [role=alert], .modal.show, .modal.in")]
+        .filter((e) => e.offsetParent)
+        .map((e) => e.innerText.trim().replace(/\s+/g, " "))
+        .filter(Boolean)
+        .join(" · ")
+        .slice(0, 200)
+    )
+    .catch(() => "");
+  return `el cotizador no aceptó la entrada${aviso ? `: «${aviso}»` : ""}`;
+}
+
 // ───────────────────────────── ayudas ─────────────────────────────
 
 const alertas = (page) => page.evaluate(() => (window.__alertas ?? []).splice(0));
 
 async function abrirCotizador(page, paso = () => {}) {
   let motivo = null;
-  for (let intento = 1; intento <= 2; intento++) {
+  let escribioClaves = false;
+  for (let intento = 1; intento <= 3; intento++) {
     await page.goto(COTIZADOR, { waitUntil: "domcontentloaded", timeout: 60_000 }).catch(() => {});
     const listo = await page
       .locator("#txtCodigoPostal")
@@ -100,8 +135,18 @@ async function abrirCotizador(page, paso = () => {}) {
       .then(() => true)
       .catch(() => false);
     if (listo) return;
+    if (page.url().includes("/Paginas/Login/") && !escribioClaves) {
+      escribioClaves = true; // una sola vez: con claves malas, HDI podría bloquear el usuario
+      paso("el cotizador pide usuario y contraseña; se escriben las claves guardadas");
+      motivo = await entrarAlCotizador(page);
+      if (motivo) {
+        paso(motivo);
+        break;
+      }
+      continue;
+    }
     paso(`el cotizador no abrió (quedó en ${donde(page)})`);
-    if (intento === 2) break;
+    if (intento === 3) break;
     motivo = await abrirAutosDesdeSmart(page);
     if (motivo) {
       paso(`no se pudo reabrir desde SmartOffice: ${motivo}`);
