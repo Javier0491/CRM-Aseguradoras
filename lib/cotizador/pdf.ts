@@ -49,7 +49,7 @@ export function paqueteLegible(paquete: string): string {
 }
 
 /** Qualitas devuelve «Suma asegurada $125,120» y «Deducible 3%»: la columna ya lo dice. */
-const valorCelda = (v: string | null) => v?.replace(/^(suma asegurada|deducible)\b\s*/i, "").trim() || "—";
+export const valorCelda = (v: string | null) => v?.replace(/^(suma asegurada|deducible)\b\s*/i, "").trim() || "—";
 
 /** Prima neta, derecho e IVA; si no suman el total, la diferencia va en su renglón. */
 export function desglose(r: ResultadoCotizacion): [string, number][] {
@@ -68,17 +68,47 @@ const CARTA: [number, number] = [612, 792];
 const MARGEN = 44;
 const ANCHO = CARTA[0] - MARGEN * 2;
 const PIE = 52;
-const TINTA = rgb(0.11, 0.11, 0.13);
-const GRIS = rgb(0.42, 0.42, 0.46);
-const LINEA = rgb(0.87, 0.87, 0.89);
-const FONDO = rgb(0.965, 0.965, 0.97);
+export const TINTA = rgb(0.11, 0.11, 0.13);
+export const GRIS = rgb(0.42, 0.42, 0.46);
+export const LINEA = rgb(0.87, 0.87, 0.89);
+export const FONDO = rgb(0.965, 0.965, 0.97);
 
-function aRgb(hex: string) {
+export function aRgb(hex: string) {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
   return rgb(r, g, b);
 }
 
-async function incrustarLogo(doc: PDFDocument, logo: Uint8Array | null): Promise<PDFImage | null> {
+/** Las fuentes estándar del PDF solo traen letras latinas: lo demás (emojis, símbolos) se quita. */
+export function limpiador(fuente: PDFFont) {
+  const letras = new Set(fuente.getCharacterSet());
+  return (t: string) =>
+    [...t.normalize("NFC").replace(/\s+/g, " ").replace(/≥/g, ">=").replace(/≤/g, "<=")].filter((x) => letras.has(x.codePointAt(0)!)).join("").trim();
+}
+
+/** Parte un texto en renglones que caben en `ancho`; una palabra más ancha que la columna se corta. */
+export function partirTexto(limpio: (t: string) => string, t: string, ancho: number, tam: number, fuente: PDFFont): string[] {
+  const lineas: string[] = [];
+  let actual = "";
+  for (let palabra of limpio(t).split(" ")) {
+    const prueba = actual ? `${actual} ${palabra}` : palabra;
+    if (fuente.widthOfTextAtSize(prueba, tam) <= ancho) {
+      actual = prueba;
+      continue;
+    }
+    if (actual) lineas.push(actual);
+    while (fuente.widthOfTextAtSize(palabra, tam) > ancho && palabra.length > 1) {
+      let n = palabra.length - 1;
+      while (n > 1 && fuente.widthOfTextAtSize(palabra.slice(0, n), tam) > ancho) n--;
+      lineas.push(palabra.slice(0, n));
+      palabra = palabra.slice(n);
+    }
+    actual = palabra;
+  }
+  if (actual) lineas.push(actual);
+  return lineas.length ? lineas : [""];
+}
+
+export async function incrustarLogo(doc: PDFDocument, logo: Uint8Array | null): Promise<PDFImage | null> {
   if (!logo) return null;
   try {
     if (logo[0] === 0x89 && logo[1] === 0x50) return await doc.embedPng(logo);
@@ -99,10 +129,7 @@ export async function pdfCotizacion(c: CotizacionParaPdf, marca: MarcaPdf): Prom
   const aseguradora = nombreAseguradora(c.aseguradora);
   const r = c.resultado;
 
-  // Las fuentes estándar del PDF solo traen letras latinas: lo demás (emojis, símbolos) se quita.
-  const letras = new Set(normal.getCharacterSet());
-  const limpio = (t: string) =>
-    [...t.normalize("NFC").replace(/\s+/g, " ").replace(/≥/g, ">=").replace(/≤/g, "<=")].filter((x) => letras.has(x.codePointAt(0)!)).join("").trim();
+  const limpio = limpiador(normal);
 
   doc.setTitle(limpio(`Cotización ${aseguradora}`));
   doc.setAuthor(limpio(marca.nombre));
@@ -111,28 +138,7 @@ export async function pdfCotizacion(c: CotizacionParaPdf, marca: MarcaPdf): Prom
   let pagina: PDFPage = doc.addPage(CARTA);
   let y = CARTA[1] - MARGEN;
 
-  const partir = (t: string, ancho: number, tam: number, fuente: PDFFont): string[] => {
-    const lineas: string[] = [];
-    let actual = "";
-    for (let palabra of limpio(t).split(" ")) {
-      const prueba = actual ? `${actual} ${palabra}` : palabra;
-      if (fuente.widthOfTextAtSize(prueba, tam) <= ancho) {
-        actual = prueba;
-        continue;
-      }
-      if (actual) lineas.push(actual);
-      // Una palabra más ancha que la columna se corta.
-      while (fuente.widthOfTextAtSize(palabra, tam) > ancho && palabra.length > 1) {
-        let n = palabra.length - 1;
-        while (n > 1 && fuente.widthOfTextAtSize(palabra.slice(0, n), tam) > ancho) n--;
-        lineas.push(palabra.slice(0, n));
-        palabra = palabra.slice(n);
-      }
-      actual = palabra;
-    }
-    if (actual) lineas.push(actual);
-    return lineas.length ? lineas : [""];
-  };
+  const partir = (t: string, ancho: number, tam: number, fuente: PDFFont) => partirTexto(limpio, t, ancho, tam, fuente);
   const escribir = (t: string, x: number, yy: number, tam: number, o: { fuente?: PDFFont; tinta?: typeof TINTA; derecha?: boolean } = {}) => {
     const fuente = o.fuente ?? normal;
     const s = limpio(t);

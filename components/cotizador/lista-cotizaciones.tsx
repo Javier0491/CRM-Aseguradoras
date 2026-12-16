@@ -2,12 +2,20 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Ban, Bot, ChevronDown, Clock, FileCheck2, FileDown, Layers, Loader2, RotateCcw, Scale, TriangleAlert, Trophy } from "lucide-react";
+import { Ban, Bot, ChevronDown, Clock, FileCheck2, FileDown, FileSpreadsheet, Layers, Loader2, RotateCcw, Scale, TriangleAlert, Trophy } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { cancelarSolicitudCotizacion, reintentarSolicitudCotizacion } from "@/lib/cotizador/actions";
 import type { SolicitudVista } from "@/lib/cotizador/queries";
 import { nombreAseguradora } from "@/lib/cotizador/aseguradoras";
@@ -179,6 +187,41 @@ function Detalle({ s }: { s: SolicitudVista }) {
         {s.pedidaPor && ` Pedida por ${s.pedidaPor}.`}
       </p>
     </div>
+  );
+}
+
+/**
+ * Descarga del comparativo en PDF de un envío: todas las aseguradoras lado a lado y la recomendada
+ * resaltada. El asesor elige cuál recomendar; si no, va la de menor precio.
+ */
+function BotonComparativo({ solicitudes }: { solicitudes: SolicitudVista[] }) {
+  const listas = solicitudes.filter((s) => s.resultado);
+  const ruta = `/cotizador/${listas[0].id}/comparativo`;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="sm" className="shrink-0">
+          <FileSpreadsheet /> Comparativo PDF <ChevronDown />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-72">
+        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">¿Cuál marcamos como recomendada?</DropdownMenuLabel>
+        <DropdownMenuItem asChild>
+          <a href={ruta} download>
+            <Trophy /> La de menor precio
+          </a>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        {listas.map((s) => (
+          <DropdownMenuItem key={s.id} asChild>
+            <a href={`${ruta}?recomendada=${s.id}`} download className="justify-between">
+              <span>{nombreAseguradora(s.aseguradora)}</span>
+              <span className="tabular-nums text-muted-foreground">{formatMoneda(s.resultado!.primaTotal)}</span>
+            </a>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -404,9 +447,9 @@ export function ListaCotizaciones({ solicitudes }: { solicitudes: SolicitudVista
             const listas = g.solicitudes.filter((s) => s.resultado).length;
             return (
               <div key={g.clave} className="rounded-lg border">
-                <div className="flex items-start gap-3 bg-muted/40 px-4 py-3">
+                <div className="flex flex-wrap items-start gap-3 bg-muted/40 px-4 py-3">
                   <Layers className="mt-0.5 size-4 shrink-0 text-primary" />
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <p className="truncate font-medium">{titulo(primera)}</p>
                     <p className="truncate text-xs text-muted-foreground">
                       {actual ? "Comparativo contra su póliza" : "Comparativo"} · {listas} de {g.solicitudes.length} listas ·{" "}
@@ -414,6 +457,7 @@ export function ListaCotizaciones({ solicitudes }: { solicitudes: SolicitudVista
                       {hora.format(new Date(primera.createdAt))}
                     </p>
                   </div>
+                  {(listas >= 2 || (actual && listas >= 1)) && <BotonComparativo solicitudes={g.solicitudes} />}
                 </div>
                 {actual && <FilaActual p={actual} />}
                 {g.solicitudes.map((s, i) => fila(s, true, i === 0 && listas > 1 && s.resultado !== null, actual))}
