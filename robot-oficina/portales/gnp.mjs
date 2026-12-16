@@ -35,10 +35,35 @@ async function estaDentro(page) {
     .catch(() => false);
 }
 
-/** Cotiza → Autos → «Cotiza» y devuelve la dirección del marco (lleva llave: no se imprime). */
-async function direccionCotizador(page) {
-  await page.goto(`${PORTAL}/home/cotiza`, { waitUntil: "domcontentloaded", timeout: 60_000 }).catch(() => {});
-  await page.waitForTimeout(8000);
+/** Dirección del marco del cotizador, si ya la tiene (lleva llave: no se imprime). */
+const marcoListo = (page) =>
+  page
+    .evaluate(() => [...document.querySelectorAll("iframe")].find((f) => f.offsetWidth > 400 && /^https:/.test(f.src))?.src ?? null)
+    .catch(() => null);
+
+async function esperarMarco(page, segundos) {
+  for (let i = 0; i < segundos; i++) {
+    await page.waitForTimeout(1000);
+    const src = await marcoListo(page);
+    if (src) return src;
+  }
+  return null;
+}
+
+/**
+ * Cotiza → Autos → «Cotiza» y devuelve la dirección del marco. A veces el portal de GNP se queda en blanco
+ * o el clic en «Cotiza» no hace nada hasta que se recarga la página (visto el 2026-12-16, también a mano):
+ * por eso cada intento después del primero recarga, y si el marco llega vacío se recarga esa página también.
+ */
+async function direccionCotizador(page, intento, paso) {
+  if (intento === 0) await page.goto(`${PORTAL}/home/cotiza`, { waitUntil: "domcontentloaded", timeout: 60_000 }).catch(() => {});
+  else {
+    paso(`el portal no abrió el cotizador; se recarga (intento ${intento + 1})`);
+    await page.goto(`${PORTAL}/home/cotiza`, { waitUntil: "domcontentloaded", timeout: 60_000 }).catch(() => {});
+    await page.reload({ waitUntil: "domcontentloaded", timeout: 60_000 }).catch(() => {});
+  }
+  await page.waitForLoadState("networkidle", { timeout: 20_000 }).catch(() => {});
+  await page.waitForTimeout(3000);
   if (!(await estaDentro(page))) throw new SesionCerrada("GNP pide volver a entrar al Portal de Intermediarios.");
 
   const cotiza = () => page.locator("div.cohovtag", { hasText: /^\s*Cotiza\s*$/ }).first();
@@ -52,22 +77,20 @@ async function direccionCotizador(page) {
   if (!(await cotiza().isVisible().catch(() => false))) return null;
   await cotiza().click();
 
-  for (let i = 0; i < 25; i++) {
-    await page.waitForTimeout(1000);
-    const src = await page
-      .evaluate(() => [...document.querySelectorAll("iframe")].find((f) => f.offsetWidth > 400 && /^https:/.test(f.src))?.src ?? null)
-      .catch(() => null);
-    if (src) return src;
+  let src = await esperarMarco(page, 20);
+  if (!src && page.url().includes("/home/pagina-iframe")) {
+    // Llegó a la página del cotizador pero el marco quedó vacío: recargarla suele bastar.
+    await page.reload({ waitUntil: "domcontentloaded", timeout: 60_000 }).catch(() => {});
+    src = await esperarMarco(page, 20);
   }
-  return null;
+  return src;
 }
 
 /** Entra al cotizador por el menú del portal y lo abre en una pestaña propia. */
-async function abrirCotizador(page) {
-  // A veces el marco no recibe su dirección: se repite el camino por el menú una vez.
+async function abrirCotizador(page, paso = () => {}) {
   let src = null;
-  for (let intento = 0; intento < 2 && !src; intento++) src = await direccionCotizador(page);
-  if (!src) throw new ErrorCotizacion("El cotizador de autos de GNP no cargó en el portal.");
+  for (let intento = 0; intento < 3 && !src; intento++) src = await direccionCotizador(page, intento, paso);
+  if (!src) throw new ErrorCotizacion("El cotizador de autos de GNP no cargó en el portal (se intentó 3 veces, recargando). Si en tu navegador tampoco abre, es falla de GNP.");
 
   const cot = await page.context().newPage();
   cot.on("dialog", (d) => d.dismiss().catch(() => {}));
@@ -306,7 +329,7 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
   const formaPago = datos.formaPago ?? "CONTADO";
 
   paso("abriendo el cotizador");
-  const p = await abrirCotizador(page);
+  const p = await abrirCotizador(page, paso);
   try {
     // 1. Vehículo
     await elegir(p, "NombreNegocio", "Fuerza Productora Regular Autos", { escribir: "Fuerza", nombre: "Nombre de negocio" });
