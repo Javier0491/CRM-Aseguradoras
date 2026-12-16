@@ -9,7 +9,6 @@ import {
   ChevronDown,
   Clock,
   FileCheck2,
-  FileDown,
   FileSpreadsheet,
   Layers,
   Loader2,
@@ -234,10 +233,10 @@ function Detalle({ s }: { s: SolicitudVista }) {
               </Link>
             </Button>
           )}
-          {r && (
+          {r && !s.grupoId && (
             <Button asChild variant="outline" size="sm">
-              <a href={`/cotizador/${s.id}/pdf`} download>
-                <FileDown /> Resumen para el cliente
+              <a href={`/cotizador/${s.id}/comparativo`} download>
+                <FileSpreadsheet /> Cotización PDF para el cliente
               </a>
             </Button>
           )}
@@ -465,10 +464,11 @@ export function ListaCotizaciones({
                 <Ahorro actual={actual} s={s} />
               </span>
             )}
-            {s.resultado && (
-              <Button asChild variant="ghost" size="icon-sm" title="PDF resumen para el cliente">
-                <a href={`/cotizador/${s.id}/pdf`} download aria-label={`Descargar el resumen de ${nombreAseguradora(s.aseguradora)}`}>
-                  <FileDown />
+            {s.resultado && !enGrupo && (
+              // Sola (sin comparativo arriba): el mismo PDF con la marca, con una sola opción.
+              <Button asChild variant="ghost" size="icon-sm" title="Cotización PDF para el cliente">
+                <a href={`/cotizador/${s.id}/comparativo`} download aria-label={`Descargar la cotización de ${nombreAseguradora(s.aseguradora)} en PDF`}>
+                  <FileSpreadsheet />
                 </a>
               </Button>
             )}
@@ -555,7 +555,7 @@ export function ListaCotizaciones({
                         </Link>
                       </Button>
                     )}
-                    {(listas >= 2 || (actual && listas >= 1)) && <BotonComparativo solicitudes={g.solicitudes} />}
+                    {listas >= 1 && <BotonComparativo solicitudes={g.solicitudes} />}
                   </div>
                 </div>
                 {actual && <FilaActual p={actual} />}

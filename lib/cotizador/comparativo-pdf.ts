@@ -251,13 +251,13 @@ export function filasComparativo(c: Pick<ComparativoParaPdf, "ramo" | "polizaAct
 
 /** «Comparativo MAZDA 3 2017 2026-12-16.pdf» o «Comparativo Gastos medicos ANA RUIZ 2026-12-16.pdf». */
 export function nombreComparativo(
-  c: { fecha: string } & ({ ramo: "AUTOS"; datos: DatosCotizacionAuto } | { ramo: "GMM"; datos: DatosCotizacionGMM })
+  c: { fecha: string; opciones?: readonly unknown[] } & ({ ramo: "AUTOS"; datos: DatosCotizacionAuto } | { ramo: "GMM"; datos: DatosCotizacionGMM })
 ): string {
   const que =
     c.ramo === "AUTOS"
       ? [c.datos.vehiculo.marca, c.datos.vehiculo.modelo, c.datos.vehiculo.anio]
       : ["Gastos medicos", c.datos.asegurados[0]?.nombre];
-  const partes = ["Comparativo", ...que, c.fecha].filter((p) => p !== null && p !== undefined && String(p).trim() !== "");
+  const partes = [c.opciones?.length === 1 ? "Cotizacion" : "Comparativo", ...que, c.fecha].filter((p) => p !== null && p !== undefined && String(p).trim() !== "");
   return `${partes.join(" ").replace(/[\\/:*?"<>|\r\n]+/g, "_").slice(0, 150)}.pdf`;
 }
 
@@ -285,7 +285,8 @@ export async function pdfComparativo(c: ComparativoParaPdf, marca: MarcaPdf): Pr
   const sobreColor = aRgb(colorTextoSobre(hex));
   const derecha = HOJA[0] - MARGEN;
 
-  doc.setTitle(limpio(c.ramo === "GMM" ? "Comparativo de gastos médicos" : "Comparativo de seguro de auto"));
+  const tituloDoc = `${c.opciones.length === 1 ? "Cotización" : "Comparativo"} de ${c.ramo === "GMM" ? "gastos médicos" : "seguro de auto"}`;
+  doc.setTitle(limpio(tituloDoc));
   doc.setAuthor(limpio(marca.nombre));
   doc.setCreationDate(new Date());
 
@@ -307,7 +308,7 @@ export async function pdfComparativo(c: ComparativoParaPdf, marca: MarcaPdf): Pr
     } else {
       escribir(partir(marca.nombre, 250, 16, negrita)[0], MARGEN, y - 24, 16, { fuente: negrita });
     }
-    const titulo = c.ramo === "GMM" ? "Comparativo de gastos médicos" : "Comparativo de seguro de auto";
+    const titulo = tituloDoc;
     escribir(continuacion ? `${titulo} (continuación)` : titulo, derecha, y - 13, 13, { fuente: negrita, derecha: true });
     escribir(`Fecha: ${formatFecha(`${c.fecha}T00:00:00Z`)}`, derecha, y - 27, 9, { tinta: GRIS, derecha: true });
     y -= 46;
@@ -338,7 +339,9 @@ export async function pdfComparativo(c: ComparativoParaPdf, marca: MarcaPdf): Pr
   // La recomendación.
   const r = rec.opcion.resultado;
   const motivo =
-    rec.motivo === "PRECIO"
+    c.opciones.length === 1
+      ? "Es la opción cotizada. Revisa en el cuadro sus coberturas y deducibles."
+      : rec.motivo === "PRECIO"
       ? `Es la de menor precio de las ${c.opciones.length} opciones cotizadas. Revisa en el cuadro que sus coberturas y deducibles te convengan.`
       : `Elegida por tu asesor por precio, coberturas y deducibles.${
           rec.masBarata.id !== rec.opcion.id
@@ -444,7 +447,7 @@ export async function pdfComparativo(c: ComparativoParaPdf, marca: MarcaPdf): Pr
   y -= 8;
   parrafo(
     (c.sinPrecio.length > 0 ? `Sin precio al armar este comparativo: ${c.sinPrecio.map(nombreAseguradora).join(", ")}. ` : "") +
-      `Comparativo informativo de ${marca.nombre} con los precios consultados en cada aseguradora en la fecha indicada; no es una póliza ` +
+      `${c.opciones.length === 1 ? "Cotización" : "Comparativo"} informativo de ${marca.nombre} con los precios consultados en cada aseguradora en la fecha indicada; no es una póliza ` +
       "ni un documento de las aseguradoras. Coberturas, sumas aseguradas y deducibles varían entre compañías (— = no aparece en su " +
       "cotización). Precios sujetos a cambio y a la aceptación de la aseguradora al emitir; aplican las condiciones generales de cada producto.",
     7.5
