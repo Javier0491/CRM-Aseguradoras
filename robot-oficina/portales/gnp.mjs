@@ -66,16 +66,31 @@ async function direccionCotizador(page, intento, paso) {
   await page.waitForTimeout(3000);
   if (!(await estaDentro(page))) throw new SesionCerrada("GNP pide volver a entrar al Portal de Intermediarios.");
 
-  const cotiza = () => page.locator("div.cohovtag", { hasText: /^\s*Cotiza\s*$/ }).first();
-  await page.getByText("Autos", { exact: true }).first().click().catch(() => {});
+  const cotiza = () => page.locator("div.cohovtag", { hasText: /^\s*Cotiza\s*$/ }).filter({ visible: true }).first();
+
+  // 1. La pestaña «Autos» (con el icono del carro), junto a Vida, GMM y Daños. Hay otros textos «Autos»
+  //    escondidos en la página (un título y el desplegable de las otras pestañas): solo vale uno visible.
+  const pestana = page.getByRole("tab", { name: /^\s*Autos\b/ }).filter({ visible: true }).first();
+  const pestanaTexto = page.getByText("Autos", { exact: true }).filter({ visible: true }).first();
+  const enPestana = await pestana
+    .waitFor({ state: "visible", timeout: 20_000 })
+    .then(() => true)
+    .catch(() => false);
+  await (enPestana ? pestana : pestanaTexto).click({ timeout: 15_000 }).catch(() => {});
   await page.waitForTimeout(2000);
-  for (let i = 0; i < 2 && !(await cotiza().isVisible().catch(() => false)); i++) {
-    // El desplegable «Autos» de Herramientas en línea (el último con ese texto).
-    await page.getByText("Autos", { exact: true }).last().click().catch(() => {});
+
+  // 2. En «Herramientas en línea → Individuales», el desplegable «Autos» de la pestaña ya abierta.
+  for (let i = 0; i < 3 && !(await cotiza().isVisible().catch(() => false)); i++) {
+    const desplegable = page.getByRole("tabpanel").filter({ visible: true }).getByText("Autos", { exact: true }).filter({ visible: true });
+    const alguno = (await desplegable.count().catch(() => 0)) > 0 ? desplegable.first() : page.getByText("Autos", { exact: true }).filter({ visible: true }).last();
+    await alguno.click({ timeout: 10_000 }).catch(() => {});
     await page.waitForTimeout(2000);
   }
-  if (!(await cotiza().isVisible().catch(() => false))) return null;
-  await cotiza().click();
+  if (!(await cotiza().isVisible().catch(() => false))) {
+    paso(`no se encontró «Cotiza» en Autos (pestaña ${enPestana ? "sí" : "no"} encontrada)`);
+    return null;
+  }
+  await cotiza().click({ timeout: 15_000 });
 
   let src = await esperarMarco(page, 20);
   if (!src && page.url().includes("/home/pagina-iframe")) {
