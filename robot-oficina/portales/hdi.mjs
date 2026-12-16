@@ -501,6 +501,26 @@ export default {
     return true;
   },
 
+  /**
+   * Cierra la sesión de HDI en el Chrome del robot (SmartOffice y el cotizador) para que la guardia vuelva a
+   * entrar con las claves. Se usa cuando SmartOffice parece abierto pero el cotizador ya no deja pasar.
+   */
+  async olvidarSesion(page) {
+    for (const url of [`${SMART}/`, `${AUTOS}/`]) {
+      await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {});
+      await page.evaluate(() => {
+        try { localStorage.clear(); } catch { /* sin acceso */ }
+        try { sessionStorage.clear(); } catch { /* sin acceso */ }
+      }).catch(() => {});
+    }
+    await page.context().clearCookies({ domain: /hdi\.com\.mx$/ });
+    // Las otras pestañas de HDI (la de guardia) siguen mostrando la pantalla vieja: se recargan para que
+    // la guardia vea que ya no hay sesión y escriba las claves.
+    for (const otra of page.context().pages()) {
+      if (otra !== page && otra.url().includes("hdi.com.mx")) await otra.reload({ waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {});
+    }
+  },
+
   camposClave: [
     ...camposUsuario("Clave de SmartOffice"),
     { clave: "tipo", etiqueta: "Entras como Agente o como Promotor", opciones: ["Agente", "Promotor"], opcional: true },

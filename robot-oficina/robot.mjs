@@ -42,6 +42,7 @@ import { ErrorCotizacion, SesionCerrada, anularAlertas, esperar } from "./lib/pa
 import { PORTALES, porClave } from "./portales/index.mjs";
 import { llaveDelRobot } from "./lib/sobre.mjs";
 import { sincronizarClaves } from "./lib/claves-crm.mjs";
+import { leerClaves } from "./lib/claves.mjs";
 
 /**
  * Lo que va en cada reporte además de los portales: la llave pública del robot y lo que pide la entrada
@@ -115,6 +116,12 @@ async function cotizar(context, guardia, solicitud) {
       if (e instanceof SesionCerrada && intento === 1) {
         registrar(`${portal.nombre}: la sesión se cerró a media cotización; la guardia intenta reentrar.`);
         guardia.cambiar(portal, "FUERA", "La sesión se cerró a media cotización.");
+        // HDI: SmartOffice puede seguir abierto aunque el cotizador ya no lo deje pasar. Con claves guardadas
+        // se cierra todo para que la guardia vuelva a escribirlas (sin claves no se toca: alguien entró a mano).
+        if (portal.olvidarSesion && leerClaves(portal.clave)) {
+          registrar(`${portal.nombre}: se cierra la sesión vieja para volver a entrar con las claves guardadas.`);
+          await portal.olvidarSesion(page).catch(() => {});
+        }
         await guardia.ronda({ forzar: [portal.clave] });
         if (guardia.estado(portal.clave).estado === "DENTRO") continue;
       }
