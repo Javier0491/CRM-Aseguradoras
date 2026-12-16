@@ -17,7 +17,11 @@
 
 import { chromium } from "playwright-core";
 
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
+
 import {
+  DIR_CAPTURAS,
   DIR_PERFIL,
   PUERTO_DEPURACION,
   TIEMPOS,
@@ -72,6 +76,28 @@ async function abrirChrome() {
   });
 }
 
+/** Capturas que se guardan como máximo (las más viejas se borran). */
+const MAX_CAPTURAS = 40;
+
+/**
+ * Guarda cómo se veía el portal cuando una cotización falló, en la carpeta de capturas del robot, y lo
+ * anota en la bitácora. Se queda en esta computadora; nunca se sube.
+ */
+async function capturar(page, portal, solicitud) {
+  try {
+    if (page.isClosed()) return;
+    mkdirSync(DIR_CAPTURAS, { recursive: true });
+    const hora = new Date().toLocaleString("sv-SE", { timeZone: "America/Mexico_City" }).replace(/[: ]/g, "-");
+    const archivo = join(DIR_CAPTURAS, `${hora}_${portal.clave}_${solicitud.id}.png`);
+    await page.screenshot({ path: archivo, fullPage: true, timeout: 15_000 });
+    registrar(`  captura del portal: ${archivo}`);
+    const viejas = readdirSync(DIR_CAPTURAS).filter((f) => f.endsWith(".png")).sort();
+    for (const f of viejas.slice(0, Math.max(0, viejas.length - MAX_CAPTURAS))) rmSync(join(DIR_CAPTURAS, f), { force: true });
+  } catch {
+    // Sin captura no pasa nada: la bitácora ya dice qué falló.
+  }
+}
+
 /** Cotiza una solicitud en su portal. Devuelve lo que se manda al CRM. */
 async function cotizar(context, guardia, solicitud) {
   const portal = porClave(solicitud.aseguradora);
@@ -92,6 +118,7 @@ async function cotizar(context, guardia, solicitud) {
         await guardia.ronda({ forzar: [portal.clave] });
         if (guardia.estado(portal.clave).estado === "DENTRO") continue;
       }
+      if (!(e instanceof SesionCerrada)) await capturar(page, portal, solicitud);
       if (e instanceof SesionCerrada) {
         return { error: `La sesión de ${portal.nombre} se cerró y no se pudo volver a entrar: alguien debe entrar al portal en la ventana del robot y pedir la cotización otra vez.` };
       }

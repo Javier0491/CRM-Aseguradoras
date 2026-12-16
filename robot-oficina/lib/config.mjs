@@ -9,7 +9,7 @@ import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export const VERSION = "1.2.1";
+export const VERSION = "1.2.2";
 
 export const DIR_CONFIG = join(homedir(), ".zensecure");
 
@@ -17,6 +17,8 @@ const base = process.env.LOCALAPPDATA ?? join(homedir(), ".local", "share");
 export const DIR_DATOS = process.env.ZS_ROBOT_DATOS ?? join(base, "ZenSecure", "robot");
 export const DIR_PERFIL = join(DIR_DATOS, "perfil-chrome");
 export const DIR_CLAVES = join(DIR_DATOS, "claves");
+/** Capturas de pantalla de las cotizaciones que fallan, para saber qué mostraba el portal. */
+export const DIR_CAPTURAS = join(DIR_DATOS, "capturas");
 export const ARCHIVO_COOKIES = join(DIR_DATOS, "sesiones.dat");
 export const ARCHIVO_LOG = join(DIR_DATOS, "robot.log");
 

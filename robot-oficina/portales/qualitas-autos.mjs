@@ -162,7 +162,26 @@ async function opciones(page, selector) {
 
 async function siguiente(page) {
   await loaderLibre(page);
-  await page.getByRole("button", { name: "Siguiente" }).filter({ visible: true }).first().click();
+  try {
+    await page.getByRole("button", { name: "Siguiente" }).filter({ visible: true }).first().click({ timeout: 30_000 });
+  } catch (e) {
+    // Sin «Siguiente» a la vista: casi siempre hay un aviso o una ventana del portal encima.
+    await revisarSesion(page);
+    const avisos = [...(await erroresVisibles(page)), ...(await ventanasVisibles(page))];
+    if (avisos.length) throw new ErrorCotizacion(`Qualitas no dejó avanzar: ${avisos.join(" · ").slice(0, 300)}`);
+    throw e;
+  }
+}
+
+/** Texto de las ventanas o avisos emergentes que estén abiertos en el portal. */
+async function ventanasVisibles(page) {
+  return page.evaluate(() =>
+    [...document.querySelectorAll(".modal.show, .modal.in, [role=dialog], [role=alertdialog], .swal2-popup, .toast, .alert")]
+      .filter((e) => e.offsetParent !== null || getComputedStyle(e).position === "fixed")
+      .map((e) => e.innerText.trim().replace(/\s+/g, " ").slice(0, 160))
+      .filter(Boolean)
+      .slice(0, 3)
+  );
 }
 
 async function esperarVisible(page, selector, ms = 40_000) {

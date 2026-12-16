@@ -236,16 +236,28 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
   paso("abriendo el cotizador");
   await abrirCotizador(page);
 
-  // 1. Código postal
-  const cpResp = page.waitForResponse((r) => r.url().includes("ObtenerEstadosMunicipiosAgenciaPorCodigoPostal"), { timeout: 30_000 }).catch(() => null);
-  await page.click("#txtCodigoPostal");
-  await page.fill("#txtCodigoPostal", "");
-  await page.keyboard.type(String(conductor.codigoPostal).trim(), { delay: 60 });
-  await page.keyboard.press("Tab");
-  await cpResp;
-  await esperar(2000);
-  const direccion = await page.$eval("#txtCodigoPostal", (e) => (e.closest(".container") ?? e.parentElement).innerText.replace(/\s+/g, " "));
-  const municipio = (direccion.match(/Municipio:\s*(.*)$/) ?? [])[1]?.replace(/[^\p{L}\p{N} .,-]/gu, "").trim();
+  // 1. Código postal. HDI a veces tarda en contestar o no toma el primer intento: se espera a que
+  // aparezca el municipio y, si no, se escribe otra vez.
+  const leerMunicipio = async () => {
+    const direccion = await page
+      .$eval("#txtCodigoPostal", (e) => (e.closest(".container") ?? e.parentElement).innerText.replace(/\s+/g, " "))
+      .catch(() => "");
+    return (direccion.match(/Municipio:\s*(.*)$/) ?? [])[1]?.replace(/[^\p{L}\p{N} .,-]/gu, "").trim() || null;
+  };
+  let municipio = null;
+  for (let intento = 1; intento <= 2 && !municipio; intento++) {
+    const cpResp = page.waitForResponse((r) => r.url().includes("ObtenerEstadosMunicipiosAgenciaPorCodigoPostal"), { timeout: 30_000 }).catch(() => null);
+    await page.click("#txtCodigoPostal");
+    await page.fill("#txtCodigoPostal", "");
+    await page.keyboard.type(String(conductor.codigoPostal).trim(), { delay: 60 });
+    await page.keyboard.press("Tab");
+    await cpResp;
+    for (let i = 0; i < 12 && !municipio; i++) {
+      await esperar(1000);
+      municipio = await leerMunicipio();
+    }
+    if (!municipio && intento === 1) paso(`no apareció el municipio del C.P. ${conductor.codigoPostal}; se intenta otra vez`);
+  }
   if (!municipio) {
     const a = await alertas(page);
     throw new ErrorCotizacion(`HDI no reconoció el código postal ${conductor.codigoPostal}${a.length ? `: «${a.join(" · ").slice(0, 150)}»` : "."}`);

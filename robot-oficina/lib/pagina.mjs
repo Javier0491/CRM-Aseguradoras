@@ -54,21 +54,33 @@ export function edad(fechaNacimiento, hoy = new Date()) {
 export const ddmmaaaa = (iso) => iso.split("-").reverse().join("/");
 
 /**
+ * Palabras de equipo que traen casi todas las versiones (aire, frenos, puertas, cilindros, rines…): no
+ * distinguen una versión de otra, así que no cuentan para elegirla. Sin esto, «ABS BA QC AUT» hacía
+ * que el robot escogiera otra versión del mismo modelo (un GLI en vez de un Comfortline).
+ */
+const EQUIPO = /^(AA|AC|EE|CD|BA|QC|VP|ABS|AUT|STD|TA|TM|CVT|DSG|TIPTRONIC|AUTOMATIC[AO]?|ESTANDAR|MANUAL|OCUP|\d+OCUP|\d+P|\d+PTAS|PUERTAS|SEDAN|HB|HATCHBACK|L\d|V\d|\d+CIL|CIL|NAVI|NAV|GPS|PIEL|TBO|TURBO|AWD|FWD|4X2|4X4|R\d{2}|\d+HP|HP|SA|BOLSAS)$/;
+
+/**
  * Elige de una lista de opciones del portal la que mejor coincide con la versión pedida. Devuelve
  * { elegida, empatadas } — si no hay una clara, `elegida` es null y el robot devuelve las opciones al
- * ejecutivo en vez de adivinar. Entre empatadas, si solo una trae nada más palabras de la pedida (el
- * ejecutivo la eligió de las que dio el portal), va esa aunque otra más larga tenga las mismas palabras.
+ * ejecutivo en vez de adivinar. Solo cuentan las palabras que distinguen una versión (nombre, motor…),
+ * no las de equipo; si ninguna coincide, pregunta. Entre empatadas, si solo una trae nada más palabras
+ * de la pedida (el ejecutivo la eligió de las que dio el portal), va esa aunque otra más larga tenga
+ * las mismas palabras.
  */
 export function mejorOpcion(opciones, buscado, { transmision } = {}) {
   const palabras = normalizar(buscado).split(" ").filter(Boolean);
+  const distintivas = palabras.filter((p) => p.length > 1 && !EQUIPO.test(p));
   const esAut = (t) => /\b(AUT|AUTOMATIC[AO]?|TA|CVT|DSG|TIPTRONIC)\b/.test(t);
   const esStd = (t) => /\b(STD|ESTANDAR|MANUAL|TM)\b/.test(t);
+  const tiene = (t, p) => new RegExp(`(^| )${p.replace(/\./g, "\\.")}( |$)`).test(t);
   const puntuadas = opciones.map((texto) => {
     const t = normalizar(texto);
     let puntos = 0;
-    for (const p of palabras) if (new RegExp(`(^| )${p.replace(/\./g, "\\.")}( |$)`).test(t)) puntos += p.length > 2 ? 2 : 1;
-    if (transmision === "AUT") puntos += esAut(t) ? 3 : esStd(t) ? -5 : 0;
-    if (transmision === "STD") puntos += esStd(t) ? 3 : esAut(t) ? -5 : 0;
+    for (const p of distintivas) if (tiene(t, p)) puntos += p.length > 2 ? 2 : 1;
+    // Sin ninguna palabra distintiva en común, la transmisión sola no basta para elegirla.
+    if (puntos > 0 && transmision === "AUT") puntos += esAut(t) ? 3 : esStd(t) ? -5 : 0;
+    if (puntos > 0 && transmision === "STD") puntos += esStd(t) ? 3 : esAut(t) ? -5 : 0;
     return { texto, puntos };
   });
   puntuadas.sort((a, b) => b.puntos - a.puntos);

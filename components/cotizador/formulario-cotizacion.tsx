@@ -508,7 +508,15 @@ export function FormularioCotizacion({
                 />
               </Campo>
               <div className="sm:col-span-2">
-                <Campo id="cot-version" etiqueta="Versión">
+                <Campo
+                  id="cot-version"
+                  etiqueta="Versión"
+                  ayuda={
+                    correccion
+                      ? "Escríbela como viene en la tarjeta de circulación o la factura (Comfortline, Highline, GLI…), no como la nombra una aseguradora: se usa para todas las marcadas."
+                      : undefined
+                  }
+                >
                   <Input id="cot-version" value={vehiculo.version} onChange={v("version")} placeholder="I TOURING 4P" />
                 </Campo>
               </div>

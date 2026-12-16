@@ -35,6 +35,13 @@ describe("Corregir una cotización", () => {
     ];
     assert.equal(mejorOpcion(opciones, opciones[0], { transmision: "AUT" }).elegida, opciones[0]);
     assert.equal(mejorOpcion(opciones, opciones[1], { transmision: "AUT" }).elegida, opciones[1]);
+    // Las palabras de equipo (ABS, BA, QC, AUT…) no bastan: pregunta en vez de cotizar otra versión.
+    const jetta = [
+      "JETTA GLI SEDAN DSG AA EE CD BA QC VP 230HP ABS 2.0L 4CIL 4P 5OCUP",
+      "JETTA COMFORTLINE SEDAN TIPTRONIC AA EE CD BA QC VP 148HP ABS 1.4L 4CIL 4P 5OCUP",
+    ];
+    assert.equal(mejorOpcion(jetta, "A-SPEC 5P L4 2.0T TBO AWD ABS BA QC AC R20", { transmision: "AUT" }).elegida, null);
+    assert.equal(mejorOpcion(jetta, "COMFORTLINE 1.4L TSI TIPTRONIC", { transmision: "AUT" }).elegida, jetta[1]);
     // Con una versión vaga sigue preguntando en vez de adivinar.
     assert.equal(mejorOpcion(opciones, "SE LUXURY 2.0", { transmision: "AUT" }).elegida, null);
   });
