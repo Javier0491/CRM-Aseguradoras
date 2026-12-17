@@ -19,11 +19,19 @@
 //  - Prueba: Mazda 3 i Touring 4 ptas aut. 2017, C.P. 45110, hombre 15/05/1985: Amplia $8,472.19 contado
 //    (neta $6,623.60, derechos $680, IVA $1,168.58; descuento de campaña 13 % y ajuste técnico 5 %). Valor
 //    convenido $161,900; con valor comercial el precio fue el mismo.
-//  - Nunca «Elige», «Contrata», «Compra», «Imprime» ni «Guardar». Sin PDF.
+//  - PDF (revisado en vivo el 2026-12-17, folio CIANNE261217060999): tras cotizar, el botón «Imprimir / Enviar
+//    cotización» abre «Impresión y/o envío»: casillas de periodicidad (name A/M/S/T, máx. 3; o de productos si se
+//    compara por producto) y «Tipo de envío» Impresión / Correo electrónico. Con «Impresión» + «Aceptar», GNP pide
+//    POST …/impresor/impresion, que responde JSON con ARCHIVOS.CADENA_BINARIA = el PDF en base64 (4 páginas: datos,
+//    prima por forma de pago, coberturas, avisos; sin comisiones), y luego abre una ventana con ese PDF. Se toma de la
+//    respuesta. Sólo se imprime una vez por cotización (el botón queda desactivado). Nunca «Correo electrónico».
+//  - Nunca «Elige», «Contrata», «Compra», «Comprar», el «Imprime» del paso 5 (es de la póliza) ni «Guardar».
 
 import { ErrorCotizacion, SesionCerrada, aNumero, ddmmaaaa, esperar, mejorOpcion, normalizar } from "../lib/pagina.mjs";
 import { camposUsuario, entrarConFormulario } from "../lib/entrada.mjs";
 import { cotizarGMM } from "./gnp-gmm.mjs";
+import { esPdf } from "../lib/pdf-portal.mjs";
+import { capturar } from "../lib/capturas.mjs";
 
 const PORTAL = "https://portalintermediarios.gnp.com.mx";
 
@@ -121,6 +129,62 @@ async function abrirCotizador(page, paso = () => {}) {
 }
 
 // ───────────────────────────── ayudas ─────────────────────────────
+
+/**
+ * «Imprimir / Enviar cotización» → periodicidad `per` (A/M/S/T) + «Impresión» → «Aceptar». El PDF llega en base64 en la
+ * respuesta de …/impresor/impresion (ARCHIVOS.CADENA_BINARIA). Nunca se marca «Correo electrónico».
+ */
+async function imprimirCotizacion(p, per, paso) {
+  const boton = p.getByRole("button", { name: /Imprimir\s*\/\s*Enviar cotizaci/i }).filter({ visible: true }).first();
+  if (!(await boton.count())) {
+    paso("no apareció «Imprimir / Enviar cotización»");
+    return null;
+  }
+  paso("bajando el PDF de la cotización");
+  await boton.scrollIntoViewIfNeeded().catch(() => {});
+  await boton.click({ timeout: 15_000 });
+  const aceptar = p.locator("input[name=esAceptar_btn]").filter({ visible: true }).first();
+  await aceptar.waitFor({ state: "visible", timeout: 20_000 });
+
+  const casilla = async (name, quiero) => {
+    const etiqueta = p.locator(`label:has(input[type=checkbox][name="${name}"])`).filter({ visible: true }).first();
+    if (!(await etiqueta.count())) return false;
+    const marcada = async () => etiqueta.locator("input").first().isChecked().catch(() => false);
+    if ((await marcada()) !== quiero) await etiqueta.click();
+    await esperar(400);
+    return (await marcada()) === quiero;
+  };
+  if (!(await casilla(per, true))) paso(`no se pudo marcar la periodicidad ${NOMBRE_PERIODO[per] ?? per} para el PDF`);
+  if (!(await casilla("ChkCorreoElectronico", false))) throw new Error("no se pudo dejar sin marcar «Correo electrónico»");
+  if (!(await casilla("Impresion", true))) throw new Error("no se pudo marcar «Impresión»");
+
+  // La ventana que abre GNP con el PDF no hace falta: se cierra en cuanto aparece.
+  const cerrar = (nueva) => nueva.close().catch(() => {});
+  p.context().on("page", cerrar);
+  try {
+    const resp = p.waitForResponse((r) => /\/impresor\/impresion/i.test(r.url()) && r.request().method() === "POST", { timeout: 60_000 });
+    await aceptar.click();
+    const r = await resp;
+    const json = await r.json().catch(() => null);
+    if (!json) throw new Error("GNP no respondió la impresión");
+    let b64 = json?.ARCHIVOS?.CADENA_BINARIA;
+    if (typeof b64 !== "string") {
+      // Por si GNP cambia la forma: cualquier texto que empiece como PDF en base64.
+      const buscar = (o) => (typeof o === "string" ? (o.startsWith("JVBER") ? o : null) : o && typeof o === "object" ? Object.values(o).map(buscar).find(Boolean) ?? null : null);
+      b64 = buscar(json);
+    }
+    if (!b64) throw new Error(`GNP no mandó el archivo (${String(json?.MENSAJE ?? json?.ESTATUS ?? "sin mensaje").slice(0, 120)})`);
+    const pdf = Buffer.from(b64, "base64");
+    if (!esPdf(pdf)) throw new Error(`lo que mandó GNP no es un PDF válido (${pdf.length} bytes)`);
+    paso(`PDF original de GNP (${Math.round(pdf.length / 1024)} KB)`);
+    return pdf;
+  } finally {
+    await esperar(1500);
+    p.context().off("page", cerrar);
+    // Aviso «Impresión de Cotización se realizó de manera exitosa»
+    await p.locator(".ui-dialog:visible").getByRole("button", { name: /Aceptar/ }).first().click({ timeout: 5000 }).catch(() => {});
+  }
+}
 
 const textoSelect = (p, id) => p.$eval(`#${id}`, (s) => s.options[s.selectedIndex]?.text?.trim() ?? "").catch(() => "");
 
@@ -439,6 +503,13 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
     const tot = pq.totales[PERIODO[formaPago]];
     if (!tot?.TOTAL_PAGAR) throw new ErrorCotizacion(`GNP no dio precio en forma de pago ${formaPago.toLowerCase()}.`);
 
+    // PDF de GNP de esta cotización (antes de comparar paquetes: así trae el paquete pedido con su forma de pago).
+    const pdf = await imprimirCotizacion(p, PERIODO[formaPago], paso).catch((e) => {
+      paso(`no se pudo bajar el PDF de GNP: ${e instanceof Error ? e.message.split("\n")[0] : e}`);
+      return null;
+    });
+    if (!pdf) await capturar(p, "GNP_pdf");
+
     // 4. Los demás paquetes en la misma forma de pago (sólo para avisos; si falla, no importa)
     let otros = [];
     try {
@@ -500,7 +571,7 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
       avisos.push("GNP: se cotizó con vigencia desde hoy.");
     }
     if (datos.notas) avisos.push(`El robot no aplica las notas escritas a mano: «${String(datos.notas).slice(0, 150)}». Revísalas.`);
-    avisos.push("Coberturas por defecto del paquete de GNP. Cotización sin guardar en el portal.");
+    avisos.push(`Coberturas por defecto del paquete de GNP.${pdf ? "" : " No se pudo bajar el PDF de GNP."}`);
 
     const valorUsado = (await textoSelect(p, "FormaIndemnizacion")).toLowerCase();
     const resultado = {
@@ -525,7 +596,7 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
       })),
       avisos: [`Vehículo en GNP: ${elegida}, ${valorUsado}.`, ...avisos].slice(0, 10),
     };
-    return { resultado };
+    return { resultado, pdf };
   } finally {
     await p.close().catch(() => {});
   }

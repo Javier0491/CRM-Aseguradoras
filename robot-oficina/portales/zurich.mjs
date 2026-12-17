@@ -12,12 +12,13 @@
 //    coberturas» (renglones: casilla, nombre «Daños Materiales > 341», suma, deducible, prima) que se recalcula
 //    solo al cambiar (xhr doReCotizacionCobertura), las 4 formas de pago ya calculadas y el desglose.
 //    El descuento máximo (40 % ese día) ya viene aplicado.
-//  - No se puede «Guardar» sin capturar el beneficiario de «Accidentes al Conductor»: se devuelve el precio de
-//    pantalla, sin folio ni PDF. Nunca «Guardar» ni «Emitir».
+//  - «Guardar» pide el beneficiario de «Accidentes al Conductor» (se escribe el titular) y el nombre del cliente;
+//    da folio y «Imprimir» trae el PDF (ver guardarConPdf). Nunca «Emitir» ni «Enviar Correo».
 
 import { ErrorCotizacion, SesionCerrada, aNumero, edad, esperar, mejorOpcion, normalizar } from "../lib/pagina.mjs";
 import { camposUsuario, entrarConFormulario } from "../lib/entrada.mjs";
 import { elegirMarca, elegirTipo } from "../lib/vehiculo.mjs";
+import { pdfOriginal } from "../lib/pdf-portal.mjs";
 
 const PORTAL = "https://www.zurich.com.mx/PortalAgentes";
 const NUEVO = "https://miportal.zurich.com.mx/agente/inicio";
@@ -371,7 +372,6 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
   if (formaPago !== "CONTADO" && aNumero(leido.subsecuente?.[i])) {
     avisos.push(`Primer pago ${leido.inicial[i]} y pagos subsecuentes de ${leido.subsecuente[i]}.`);
   }
-  avisos.push("Precio de pantalla de Zurich; para guardarla o emitirla hay que capturar en el portal el beneficiario de Accidentes al conductor.");
 
   const resultado = {
     numeroCotizacion: null,
@@ -392,7 +392,73 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
     })),
     avisos: [`Vehículo en Zurich: ${clave.texto} (clave ${clave.clave}).`, ...avisos].slice(0, 10),
   };
-  return { resultado };
+
+  // 5. Guardar la cotización y bajar su PDF (autorizado el 2026-12-16). Nunca «Emitir» ni «Enviar Correo».
+  const guardada = await guardarConPdf(page, tab, datos, paso).catch((e) => {
+    paso(`no se pudo guardar la cotización: ${e instanceof Error ? e.message.split("\n")[0] : e}`);
+    return { pdf: null, folio: null };
+  });
+  if (guardada.folio) resultado.numeroCotizacion = guardada.folio;
+  resultado.avisos = [
+    ...resultado.avisos,
+    guardada.folio
+      ? `Cotización guardada en Zurich con folio ${guardada.folio}.`
+      : guardada.aviso ?? "Precio de pantalla de Zurich; no se pudo guardar ni bajar su PDF.",
+  ].slice(0, 10);
+  return { resultado, pdf: guardada.pdf };
+}
+
+/**
+ * Guarda la cotización en Zurich y baja su PDF (revisado en vivo el 2026-12-16, folio 58377295):
+ *  - «Accidentes al Conductor» pide beneficiario: su ventana emergente solo escribe el nombre en un campo oculto
+ *    («<n>|BENEFICIARIO») y en el texto #txtBeneficiario…; aquí se escribe directo el nombre del titular.
+ *  - #btnGuardar<paquete> (submit name=action value=Guardar; el de al lado es «Emitir», que nunca se toca) →
+ *    preGuardaCotizacionPoliza: nombre(s) y apellidos del cliente (máx. 25 c/u) → «Continuar» → aviso de éxito y
+ *    «folio de cotización N». «Imprimir» abre generaPdfCotizacionPoliza en pestaña nueva: el PDF para el cliente.
+ */
+async function guardarConPdf(page, tab, datos, paso) {
+  const titular = String(datos.conductor?.nombre ?? "").trim().toUpperCase().replace(/\s+/g, " ");
+  if (!titular) {
+    return { pdf: null, folio: null, aviso: "Para guardar en Zurich y bajar su PDF hace falta el nombre del conductor (titular) en la cotización." };
+  }
+  await page.evaluate((nombre) => {
+    for (const h of document.querySelectorAll("input[type=hidden]")) {
+      if (!/^\d+\|BENEFICIARIO$/.test(h.value)) continue;
+      h.value = `${h.value.split("|")[0]}|${nombre.slice(0, 60)}`;
+      h.closest("tr")?.querySelectorAll("[id^=txtBeneficiario]").forEach((s) => (s.textContent = nombre));
+    }
+  }, titular);
+
+  paso("guardando la cotización (beneficiario: el titular)");
+  const boton = page.locator(`#btnGuardar${tab}`);
+  if ((await boton.getAttribute("value").catch(() => null)) !== "Guardar") throw new Error("no está el botón «Guardar»");
+  await Promise.all([
+    page.waitForURL(/preGuardaCotizacionPoliza/, { timeout: 60_000 }),
+    boton.evaluate((b) => b.click()),
+  ]);
+
+  const moral = (datos.tipoPersona ?? "FISICA") === "MORAL";
+  const partes = titular.split(" ");
+  const campos = moral
+    ? { "#txtRazonSocial": titular }
+    : {
+        "#txtNombre": (partes.length > 2 ? partes.slice(0, -2) : partes.slice(0, 1)).join(" "),
+        "#txtApellidoPaterno": partes.length > 2 ? partes.at(-2) : (partes[1] ?? ""),
+        "#txtApellidoMaterno": partes.length > 2 ? partes.at(-1) : "",
+      };
+  for (const [sel, valor] of Object.entries(campos)) {
+    if (await page.locator(sel).isVisible().catch(() => false)) await page.fill(sel, valor.slice(0, 25));
+  }
+  await Promise.all([
+    page.waitForURL(/doGuardaCotizacionPoliza/, { timeout: 60_000 }),
+    page.getByRole("button", { name: "Continuar", exact: true }).first().click(),
+  ]);
+  await page.waitForTimeout(2000);
+  const folio = ((await page.locator("body").innerText().catch(() => "")).match(/folio de cotizaci[oó]n\s*(\d+)/i) ?? [])[1] ?? null;
+  if (!folio) throw new Error("Zurich no dio folio al guardar");
+  paso(`cotización guardada con folio ${folio}`);
+  const pdf = await pdfOriginal(page, [/^\s*Imprimir\s*$/i], { paso, nombre: "ZURICH" });
+  return { pdf, folio };
 }
 
 export default {

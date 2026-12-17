@@ -9,7 +9,7 @@ import { readFile } from "node:fs/promises";
 
 const MAX_BYTES = 4 * 1024 * 1024; // lo mismo que acepta el CRM (MAX_BYTES_PDF)
 
-const esPdf = (b) => b && b.length > 100 && b.length <= MAX_BYTES && b.subarray(0, 5).toString("latin1") === "%PDF-";
+export const esPdf = (b) => b && b.length > 100 && b.length <= MAX_BYTES && b.subarray(0, 5).toString("latin1") === "%PDF-";
 
 /** Anula el diálogo de impresión en esta pestaña y en las que abra (cuenta cuántas veces lo pidieron). */
 async function sinDialogoDeImpresion(context, page) {

@@ -18,11 +18,18 @@
 //    subsecuentes e importe) y cada cobertura con su prima: de ahí se lee el resultado.
 //  - Prueba: Mazda 3 i Touring 2017 aut., C.P. 45110, Amplia reparación: $14,920.70 → $11,628.43 con 25 %; con
 //    accidentes al conductor $11,738.71.
-//  - Nunca «Continuar» en el paso 2 (lleva a «Emisión de cotización»): precio de pantalla, sin folio ni PDF.
+//  - PDF (revisado en vivo el 2026-12-17, cotización 64722745): «Continuar» del paso 2 NO emite: guarda la tarjeta
+//    elegida y lleva a «Comparativa de cotizaciones» con «No. Cotización: N» y los botones «Ver formato de
+//    cotización», «Editar» y «Continuar a emisión». «Ver formato» abre una ventana con el PDF en un iframe
+//    `data:application/pdf;base64,…` (2 páginas: datos, coberturas, formas de pago, clave del agente; sin comisiones)
+//    y botones «Descargar PDF» / «Enviar». Se lee el PDF del iframe y se cierra con «Cerrar».
+//  - Nunca «Continuar a emisión», «Emitir» ni «Enviar». Nunca tocar «Cesión de Comisión».
 
 import { ErrorCotizacion, SesionCerrada, aNumero, ddmmaaaa, esperar, mejorOpcion, normalizar } from "../lib/pagina.mjs";
 import { camposUsuario, entrarConFormulario } from "../lib/entrada.mjs";
 import { elegirMarca, elegirTipo } from "../lib/vehiculo.mjs";
+import { esPdf } from "../lib/pdf-portal.mjs";
+import { capturar } from "../lib/capturas.mjs";
 
 const CERCANIA = "https://www.afirmeseguros.com/cercania360";
 
@@ -76,6 +83,44 @@ async function abrirCotizador(page) {
 }
 
 // ───────────────────────────── ayudas ─────────────────────────────
+
+/**
+ * Paso 2 → «Continuar» (guarda la tarjeta elegida; no emite) → «Comparativa de cotizaciones» → «Ver formato de
+ * cotización» → PDF del iframe data:. Devuelve { folio, pdf, total }. Nunca «Continuar a emisión» ni «Enviar».
+ */
+async function guardarConPdf(p, paso) {
+  if (await p.locator("ngb-modal-window").count()) throw new Error(`hay una ventana abierta: «${(await textoModal(p))?.slice(0, 120)}»`);
+  const continuar = p.getByRole("button", { name: /^\s*Continuar\s*$/ }).filter({ visible: true }).first();
+  if (!(await continuar.count())) throw new Error("no está el botón «Continuar»");
+  paso("guardando la cotización");
+  await continuar.click();
+  await p.getByText("Comparativa de cotizaciones").first().waitFor({ state: "visible", timeout: 60_000 });
+  await esperar(1500);
+  const msg = await textoModal(p);
+  if (msg) throw new Error(`Afirme dijo: «${msg.slice(0, 150)}»`);
+  const texto = (await p.locator("body").innerText()).replace(/\s+/g, " ");
+  const folio = (texto.match(/No\. Cotizaci[oó]n:\s*(\d+)/i) ?? [])[1] ?? null;
+  const total = aNumero((texto.match(/Prima Total\s*\$\s*([\d,]+\.\d\d)/i) ?? [])[1]);
+  if (folio) paso(`cotización guardada con número ${folio}`);
+
+  const ver = p.getByRole("button", { name: /Ver formato de cotizaci/i }).filter({ visible: true }).first();
+  if (!(await ver.count())) return { folio, pdf: null, total };
+  await ver.click();
+  const marco = p.locator("ngb-modal-window iframe[src^='data:application/pdf']").first();
+  const listo = await marco
+    .waitFor({ state: "attached", timeout: 60_000 })
+    .then(() => true)
+    .catch(() => false);
+  let pdf = null;
+  if (listo) {
+    const src = (await marco.getAttribute("src")) ?? "";
+    const b = Buffer.from(src.slice(src.indexOf(",") + 1).split("#")[0], "base64");
+    if (esPdf(b)) pdf = b;
+  }
+  paso(pdf ? `PDF original de Afirme (${Math.round(pdf.length / 1024)} KB)` : "Afirme no mostró el PDF de la cotización");
+  await modal(p).getByRole("button", { name: /^\s*Cerrar\s*$/ }).first().click({ timeout: 5000 }).catch(() => {});
+  return { folio, pdf, total };
+}
 
 const modal = (p) => p.locator("ngb-modal-window").last();
 
@@ -408,10 +453,19 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
     if (cob.gastosMedicosOcupantes && sumaDe("GASTOS MÉDICOS OCUPANTES") && sumaDe("GASTOS MÉDICOS OCUPANTES") !== cob.gastosMedicosOcupantes) {
       avisos.push(`Afirme da gastos médicos de $${sumaDe("GASTOS MÉDICOS OCUPANTES").toLocaleString("es-MX")} (se pidió $${cob.gastosMedicosOcupantes.toLocaleString("es-MX")}).`);
     }
-    avisos.push("Precio de pantalla de Afirme; la cotización no se guardó.");
+    // 7. Guardar la cotización y bajar su PDF (autorizado el 2026-12-16)
+    const guardada = await guardarConPdf(p, paso).catch((e) => {
+      paso(`no se pudo guardar ni bajar el PDF: ${e instanceof Error ? e.message.split("\n")[0] : e}`);
+      return { folio: null, pdf: null, total: null };
+    });
+    if (!guardada.pdf) await capturar(p, "AFIRME_pdf");
+    if (guardada.folio && guardada.total && formaPago === "CONTADO" && Math.abs(guardada.total - primaTotal) > 1) {
+      avisos.push(`Ojo: la cotización guardada en Afirme dice $${guardada.total.toLocaleString("es-MX")} y la pantalla $${primaTotal.toLocaleString("es-MX")}.`);
+    }
+    avisos.push(guardada.folio ? `Cotización guardada en Afirme con número ${guardada.folio}.` : "Precio de pantalla de Afirme; no se pudo guardar la cotización.");
 
     const resultado = {
-      numeroCotizacion: null,
+      numeroCotizacion: guardada.folio,
       paquete: `${textoPaquete[0]}${textoPaquete.slice(1).toLowerCase()} Afirme (reparación y/o pago de daños)`.replace("Rc ", "RC "),
       formaPago,
       primaTotal,
@@ -437,7 +491,7 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
       })),
       avisos: [`Vehículo en Afirme: ${versionCompleta}; circula en ${lugar}.`, ...avisos].slice(0, 10),
     };
-    return { resultado };
+    return { resultado, pdf: guardada.pdf };
   } finally {
     await p.close().catch(() => {});
   }
