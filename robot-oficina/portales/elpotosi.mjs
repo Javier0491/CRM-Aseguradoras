@@ -31,10 +31,28 @@ const FORMULARIO = {
 };
 const COTIZADOR = "https://autos.elpotosi.com.mx/SeguroDeAutomovil/oficinavirtual/CotizadorAutos/Cotizacion";
 
+// Dentro = una página del portal que no es la de entrada, sin contraseña a la vista y con «Salir» / «Cerrar
+// sesión». (Antes solo valía /Inicio con «Oficina Virtual»: si el portal llevaba a otra página tras entrar, el
+// robot no lo notaba y volvía a abrir la pantalla de entrada, que pide otra vez «No soy un robot».)
 async function estaDentro(page) {
-  if (!page.url().startsWith("https://portal.elpotosi.com.mx/Inicio")) return false;
+  const url = page.url();
+  if (!/^https:\/\/[a-z0-9.-]*elpotosi\.com\.mx\//i.test(url) || /login\.aspx/i.test(url)) return false;
+  if ((await page.locator("input[type=password]").filter({ visible: true }).count().catch(() => 1)) > 0) return false;
   const texto = await page.evaluate(() => document.body?.innerText ?? "").catch(() => "");
-  return texto.includes("Oficina Virtual") && texto.includes("Salir");
+  return /\bSalir\b|Cerrar sesi[oó]n/i.test(texto) && /Oficina Virtual|Cotizador|Bienvenid/i.test(texto);
+}
+
+/** ¿La sesión sigue viva? Lo pregunta al portal sin mover la pestaña (no borra lo que alguien escribe). */
+async function sesionViva(page) {
+  if (!page.url().includes("elpotosi.com.mx")) return false;
+  return page
+    .evaluate(async (u) => {
+      const r = await fetch(u, { credentials: "include", redirect: "follow" });
+      if (!r.ok || /login\.aspx/i.test(r.url)) return false;
+      const t = await r.text();
+      return !/type=["']?password/i.test(t) && /Salir|Cerrar sesi/i.test(t);
+    }, PORTAL)
+    .catch(() => false);
 }
 
 // ───────────────────────────── ayudas ─────────────────────────────
@@ -369,14 +387,20 @@ export default {
   // da ENTRAR (ahí o por escritorio remoto).
   sinEntrar: "El Potosí pide «No soy un robot» al entrar: hay que entrar a mano.",
   camposClave: camposUsuario("Usuario de la Oficina Virtual"),
-  prellenar(page, claves, opciones) {
-    return prellenarFormulario(page, claves, FORMULARIO, opciones);
+  async prellenar(page, claves, opciones) {
+    // Solo se abre la pantalla de entrada si la pestaña no está ya en una página del portal: si alguien ya
+    // entró, mandarla a la entrada cerraría su sesión y pediría otra vez «No soy un robot».
+    const enPortal = page.url().includes("elpotosi.com.mx") && !/login\.aspx/i.test(page.url());
+    return prellenarFormulario(page, claves, FORMULARIO, { ...opciones, navegar: Boolean(opciones?.navegar) && !enPortal });
   },
 
   /** Si alguien entró a mano y la pestaña quedó en otra página del portal, ir a la de guardia y revisar. */
   async reabrir(page) {
-    if (!page.url().includes("elpotosi.com.mx") || /login\.aspx/i.test(page.url())) return false;
-    if ((await page.locator("input[type=password]").filter({ visible: true }).count().catch(() => 1)) > 0) return false;
+    if (!page.url().includes("elpotosi.com.mx")) return false;
+    // En la pantalla de entrada solo se sale de ella si el portal confirma que la sesión ya está abierta
+    // (alguien entró en otra pestaña): así no se le borra a nadie lo que está escribiendo.
+    const enEntrada = /login\.aspx/i.test(page.url()) || (await page.locator("input[type=password]").filter({ visible: true }).count().catch(() => 1)) > 0;
+    if (enEntrada && !(await sesionViva(page))) return false;
     await page.goto(PORTAL, { waitUntil: "domcontentloaded", timeout: 60_000 }).catch(() => {});
     await page.waitForTimeout(this.esperaCarga);
     return estaDentro(page);

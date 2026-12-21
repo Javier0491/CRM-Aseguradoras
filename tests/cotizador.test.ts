@@ -342,6 +342,16 @@ describe("reporte de portales del robot", () => {
   const ahora = new Date("2026-12-04T18:00:00Z");
   const validas = ["QUALITAS", "GNP", "PLAN_SEGURO"];
 
+  it("guarda las últimas líneas de la bitácora, recortadas", () => {
+    const lineas = Array.from({ length: 200 }, (_, i) => `línea ${i}`);
+    lineas.push("x".repeat(500), 7 as unknown as string);
+    const r = validarReporteRobot({ version: "1.2.12", portales: [], bitacora: lineas }, validas, ahora);
+    assert.ok(r.ok);
+    assert.equal(r.valor.bitacora?.length, 150);
+    assert.equal(r.valor.bitacora?.at(-1)?.length, 300);
+    assert.equal(validarReporteRobot({ version: "1.2.11", portales: [] }, validas, ahora).ok && "bitacora" in (validarReporteRobot({ version: "1.2.11", portales: [] }, validas, ahora) as { valor: object }).valor, false);
+  });
+
   it("guarda los portales conocidos y limpia lo demás", () => {
     const r = validarReporteRobot(
       {

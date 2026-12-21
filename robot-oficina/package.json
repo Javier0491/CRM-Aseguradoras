@@ -1,6 +1,6 @@
 {
   "name": "zensecure-robot-oficina",
-  "version": "1.2.11",
+  "version": "1.2.12",
   "description": "Robot cotizador de ZenSecure: cotiza en los portales de las aseguradoras desde la computadora de la oficina del broker, sin Claude.",
   "private": true,
   "type": "module",

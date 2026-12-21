@@ -584,7 +584,7 @@ export const MINUTOS_ROBOT_ACTIVO = 10;
  * Versión del robot de oficina que se descarga en Multicotizador. Debe ser la misma que VERSION en
  * robot-oficina/lib/config.mjs (lo revisa una prueba). Al cambiarla, armar y subir el .zip (scripts/subir-robot.ts).
  */
-export const VERSION_ROBOT = "1.2.11";
+export const VERSION_ROBOT = "1.2.12";
 /** Dónde está el .zip del robot en el almacenamiento (una clave por versión: nunca se sobrescribe). */
 export const CLAVE_ZIP_ROBOT = `robot/ZenSecure-Robot-${VERSION_ROBOT}.zip`;
 
@@ -632,6 +632,8 @@ export type ReporteRobot = {
   llavePublica?: LlavePublicaRobot | null;
   /** Qué pide la entrada de cada portal que el robot sabe abrir solo, por clave de aseguradora. */
   camposClave?: Record<string, CampoClave[]>;
+  /** Desde la versión 1.2.12: las últimas líneas de su bitácora (sin datos de clientes ni claves). */
+  bitacora?: string[];
 };
 
 const B64URL = /^[A-Za-z0-9_-]+$/;
@@ -693,7 +695,7 @@ export function validarReporteRobot(
   validas: readonly string[],
   ahora = new Date()
 ): { ok: true; valor: ReporteRobot } | { ok: false; error: string } {
-  const c = cuerpo as { version?: unknown; portales?: unknown; llavePublica?: unknown; camposClave?: unknown } | null;
+  const c = cuerpo as { version?: unknown; portales?: unknown; llavePublica?: unknown; camposClave?: unknown; bitacora?: unknown } | null;
   if (!c || typeof c !== "object" || !Array.isArray(c.portales)) return { ok: false, error: "Falta la lista de portales." };
   if (c.portales.length > 50) return { ok: false, error: "Demasiados portales." };
   const portales: PortalRobot[] = [];
@@ -708,6 +710,10 @@ export function validarReporteRobot(
   }
   const version = typeof c.version === "string" && c.version.trim() ? c.version.trim().slice(0, 20) : null;
   const valor: ReporteRobot = { version, reportadoAt: ahora.toISOString(), portales };
+  if (Array.isArray(c.bitacora)) {
+    const lineas = c.bitacora.filter((l): l is string => typeof l === "string").slice(-150).map((l) => l.slice(0, 300));
+    if (lineas.length) valor.bitacora = lineas;
+  }
   const llavePublica = validarLlavePublica(c.llavePublica);
   if (llavePublica) {
     valor.llavePublica = llavePublica;

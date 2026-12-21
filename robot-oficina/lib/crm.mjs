@@ -6,6 +6,7 @@
 //                                                 aseguradoras vigilar y las claves que capturó el administrador
 // La llave viaja solo en el encabezado Authorization; nunca en la URL ni en la bitácora.
 
+import { bitacoraReciente } from "./avisos.mjs";
 import { leerLlave, urlCrm, VERSION } from "./config.mjs";
 
 export class LlaveInvalida extends Error {}
@@ -78,7 +79,7 @@ export async function reportarEstado(portales, extra = {}) {
     const { status, cuerpo } = await llamar("/api/cotizador/robot/estado", {
       method: "POST",
       headers: encabezados({ "Content-Type": "application/json" }),
-      body: JSON.stringify({ version: VERSION, portales, ...extra }),
+      body: JSON.stringify({ version: VERSION, portales, ...extra, bitacora: bitacoraReciente() }),
     });
     if (status !== 200 || !cuerpo?.ok) return null;
     return {

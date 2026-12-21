@@ -30,7 +30,7 @@ import {
   urlCrm,
 } from "./lib/config.mjs";
 import { preguntar } from "./lib/consola.mjs";
-import { registrar, avisarWindows } from "./lib/avisos.mjs";
+import { registrar, avisarWindows, bitacoraDesde, marcaBitacora } from "./lib/avisos.mjs";
 import { guardarCookiesDeSesion, restaurarCookiesDeSesion } from "./lib/sesiones.mjs";
 import { Guardia } from "./lib/guardia.mjs";
 import { LlaveInvalida, devolver, pedirTrabajo, probarLlave, reportarEstado, subirPdf } from "./lib/crm.mjs";
@@ -233,7 +233,20 @@ async function principal() {
       const portal = porClave(solicitud.aseguradora);
       registrar(`Cotizando ${solicitud.id} en ${portal?.nombre ?? solicitud.aseguradora} (${solicitud.ramo ?? "AUTOS"})…`);
       const inicio = Date.now();
+      const marca = marcaBitacora();
       const salida = await cotizar(context, guardia, solicitud);
+      if (!salida.error && salida.resultado && !salida.pdf) {
+        // Por qué no llegó el PDF original: lo último que anotó el portal sobre el PDF.
+        const motivo = bitacoraDesde(marca)
+          .filter((l) => /pdf/i.test(l) && !/PDF original de la aseguradora \(|la cotización sigue valiendo|captura del portal/i.test(l))
+          .slice(-2)
+          .map((l) => l.replace(/^\[[^\]]*\]\s*/, "").trim())
+          .join(" / ");
+        const aviso = `Sin PDF de la aseguradora${motivo ? `: ${motivo}` : " (el portal no anotó por qué)."}`.slice(0, 300);
+        const avisos = [...(salida.resultado.avisos ?? [])].filter((a) => !/no se pudo bajar (el|su) PDF/i.test(a));
+        if (avisos.length >= 10) avisos.length = 9;
+        salida.resultado.avisos = [...avisos, aviso];
+      }
       const envio = await devolver(solicitud.id, salida.error ? { error: salida.error } : { resultado: salida.resultado });
       const seg = Math.round((Date.now() - inicio) / 1000);
       if (!envio.ok) {

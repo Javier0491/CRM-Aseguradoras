@@ -12,6 +12,20 @@ import { ARCHIVO_LOG, TIEMPOS } from "./config.mjs";
 
 const MAX_LOG = 5 * 1024 * 1024;
 
+/** Últimas líneas de la bitácora: van al CRM con el reporte de estado para revisar fallas a distancia. */
+const RECIENTES = [];
+const MAX_RECIENTES = 150;
+let contador = 0;
+
+/** Quita parámetros y fragmentos de cualquier dirección (pueden traer llaves de acceso de los portales). */
+export const sinParametros = (t) => String(t).replace(/(https?:\/\/[^\s?#"')]+)[?#][^\s"')]*/g, "$1");
+
+/** Líneas de la bitácora desde la marca `desde` (número que da `marcaBitacora`). */
+export const bitacoraDesde = (desde) => RECIENTES.filter((l) => l.n > desde).map((l) => l.t);
+export const marcaBitacora = () => contador;
+/** Las últimas `n` líneas, para el reporte de estado. */
+export const bitacoraReciente = (n = MAX_RECIENTES) => RECIENTES.slice(-n).map((l) => l.t);
+
 function rotar() {
   try {
     if (statSync(ARCHIVO_LOG).size > MAX_LOG) renameSync(ARCHIVO_LOG, ARCHIVO_LOG + ".anterior");
@@ -23,6 +37,8 @@ function rotar() {
 export function registrar(...partes) {
   const linea = `[${new Date().toLocaleString("es-MX", { hour12: false })}] ${partes.join(" ")}`;
   console.log(linea);
+  RECIENTES.push({ n: ++contador, t: sinParametros(linea).slice(0, 300) });
+  if (RECIENTES.length > MAX_RECIENTES) RECIENTES.splice(0, RECIENTES.length - MAX_RECIENTES);
   try {
     rotar();
     appendFileSync(ARCHIVO_LOG, linea + "\n");
