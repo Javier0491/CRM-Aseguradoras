@@ -16,9 +16,17 @@
 //  - Prueba: H 49, M 46, M 16, H 12; C.P. 45110; valores de fábrica (tabulador B, suma $174,900,000, deducible
 //    $21,000, coaseguro 10 %, acceso Esencial, con emergencia en el extranjero, cero deducible por accidente y
 //    ampliación hospitalaria) → $148,636.20 anual (igual que el 2026-11-18).
+//  - PDF (revisado en vivo el 2026-12-21, cotizaciones 10322368 y 10322447): en el paso 2 («Elige») la tarjeta
+//    «Propuesta 1» tiene un menú con la forma de pago (Anual/Semestral/Trimestral/Mensual) y el botón «Ver formato de
+//    cotización». Ese botón guarda la cotización (POST persisteCotizaciones-gmm/guardaCotizacion, da número) y abre un
+//    diálogo «Formato Cotización N» con `object[data^=blob:]` = el PDF (6 páginas, ~2 MB: precio de la forma de pago
+//    elegida, coberturas, asistencias, exclusiones y desglose; sin comisiones). A veces responde «Network Error» la
+//    primera vez: se da «Aceptar» y se vuelve a pedir. El diálogo tiene «send» (correo) y «download»: nunca se tocan;
+//    se cierra con aria-label=close.
 //  - Nunca «Guardar», «Ver formato de comisión», «Agregar Cotización» ni «Mis cotizaciones».
 
 import { ErrorCotizacion, SesionCerrada, edad, esperar } from "../lib/pagina.mjs";
+import { esPdf } from "../lib/pdf-portal.mjs";
 
 const PORTAL = "https://portalintermediarios.gnp.com.mx";
 
@@ -91,6 +99,63 @@ async function abrirCotizadorUnaVez(page, estaDentro) {
     throw new Error(`No abrió ${etapa} de GNP: ${e.message.split("\n")[0]}`);
   }
   return q;
+}
+
+const NOMBRE_FORMA = { CONTADO: "Anual", SEMESTRAL: "Semestral", TRIMESTRAL: "Trimestral", MENSUAL: "Mensual" };
+
+/**
+ * «Ver formato de cotización» de la Propuesta 1, con la forma de pago pedida. Devuelve { folio, pdf } (pdf = Buffer) o
+ * { folio: null, pdf: null, motivo } si no se pudo. Nunca «Ver formato de comisión», «send» ni «download».
+ */
+async function formatoCotizacion(q, formaPago, paso) {
+  try {
+    const nombre = NOMBRE_FORMA[formaPago] ?? "Anual";
+    if (nombre !== "Anual") {
+      await q.getByRole("button", { name: /^\s*Anual\s*$/ }).first().click({ timeout: 10_000 });
+      await q.getByRole("menuitem", { name: nombre, exact: true }).click({ timeout: 10_000 });
+      await q.waitForTimeout(1500);
+    }
+    const ver = q.getByRole("button", { name: /Ver\s+formato\s+de\s+cotizaci/i }).first();
+    for (let intento = 1; intento <= 2; intento++) {
+      await ver.click({ timeout: 10_000 });
+      let estado = null;
+      for (let i = 0; i < 120 && !estado; i++) {
+        await q.waitForTimeout(500);
+        estado = await q
+          .evaluate(() => {
+            const d = document.querySelector("[role=dialog]");
+            if (!d) return null;
+            if (d.querySelector("object[data^='blob:']")) return "pdf";
+            return /\bError\b/.test(d.innerText) ? "error" : null;
+          })
+          .catch(() => null);
+      }
+      if (estado === "error") {
+        paso(`«Ver formato de cotización» dio error (intento ${intento})`);
+        await q.locator("[role=dialog] button", { hasText: /Aceptar/ }).first().click({ timeout: 5000 }).catch(() => {});
+        await q.waitForTimeout(1500);
+        continue;
+      }
+      if (estado !== "pdf") return { folio: null, pdf: null, motivo: "GNP no abrió el formato de cotización." };
+      const leido = await q.evaluate(async () => {
+        const d = document.querySelector("[role=dialog]");
+        const folio = (d.innerText.match(/Formato Cotizaci[oó]n\s+(\d+)/i) ?? [])[1] ?? null;
+        const o = d.querySelector("object[data^='blob:']");
+        const bytes = new Uint8Array(await fetch(o.data).then((r) => r.arrayBuffer()));
+        let bin = "";
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        return { folio, b64: btoa(bin) };
+      });
+      await q.locator("[role=dialog] button[aria-label=close]").first().click({ timeout: 5000 }).catch(() => {});
+      const pdf = Buffer.from(leido.b64, "base64");
+      if (!esPdf(pdf)) return { folio: leido.folio, pdf: null, motivo: "El formato de GNP no es un PDF válido o pesa más de 4 MB." };
+      paso(`PDF de GNP: cotización ${leido.folio}, ${Math.round(pdf.length / 1024)} KB`);
+      return { folio: leido.folio, pdf };
+    }
+    return { folio: null, pdf: null, motivo: "GNP respondió «Network Error» al generar el formato." };
+  } catch (e) {
+    return { folio: null, pdf: null, motivo: `No se pudo bajar el formato de GNP (${e instanceof Error ? e.message.split("\n")[0].slice(0, 100) : e}).` };
+  }
 }
 
 /** Abre un acordeón por el texto de su encabezado si está cerrado. */
@@ -320,11 +385,14 @@ export async function cotizarGMM(page, datos, { registrar } = {}, { estaDentro }
     if (d.numeroPagos > 1) avisos.push(`${d.numeroPagos} pagos de ${pesos(redondo(d.parcialidad))}.`);
     if (opcionales.size) avisos.push("La prima de cada cobertura opcional es neta (sin derechos, recargo ni IVA), sumando a todas las personas.");
     if (datos.notas) avisos.push(`El robot no aplica las notas escritas a mano: «${String(datos.notas).slice(0, 150)}». Revísalas.`);
-    avisos.push("Precio de pantalla de GNP; no se guardó la cotización (sin folio).");
+    const formato = await formatoCotizacion(q, formaPago, paso);
+    if (formato.folio) avisos.push(`Cotización guardada en GNP con el número ${formato.folio}.`);
+    if (!formato.pdf) avisos.push(`${formato.motivo ?? "No se pudo bajar el PDF de GNP."} El precio es el de la pantalla.`);
 
     return {
+      pdf: formato.pdf,
       resultado: {
-        numeroCotizacion: null,
+        numeroCotizacion: formato.folio,
         paquete: `GNP Personaliza Fija Nacional · tabulador ${plan.tabulador}${plan.acceso ? ` · acceso ${plan.acceso}` : ""}`,
         formaPago,
         primaTotal: redondo(d.primaTotal),
