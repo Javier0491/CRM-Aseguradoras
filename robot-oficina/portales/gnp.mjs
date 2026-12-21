@@ -35,12 +35,34 @@ import { capturar } from "../lib/capturas.mjs";
 
 const PORTAL = "https://portalintermediarios.gnp.com.mx";
 
+/**
+ * ¿Hay sesión? El portal (Angular) tarda en pintar el «Bienvenido» de la página de inicio: se espera hasta ~12 s
+ * antes de decir que no, para que la revisión periódica no dé por cerrada una sesión que sigue viva (pasó el
+ * 2026-12-21: avisó «No apareció la pantalla de entrada de GNP» y la cotización de GMM sí salió).
+ */
 async function estaDentro(page) {
-  if (!page.url().startsWith(`${PORTAL}/home`)) return false;
-  if ((await page.locator("input[type=password]").filter({ visible: true }).count().catch(() => 1)) > 0) return false;
-  return page
-    .evaluate(() => /Bienvenid[oa]/.test(document.body?.innerText ?? ""))
-    .catch(() => false);
+  for (let i = 0; i < 12; i++) {
+    if (!page.url().startsWith(`${PORTAL}/home`)) return false;
+    if ((await page.locator("input[type=password]").filter({ visible: true }).count().catch(() => 1)) > 0) return false;
+    const bienvenido = await page.evaluate(() => /Bienvenid[oa]/.test(document.body?.innerText ?? "")).catch(() => false);
+    if (bienvenido) return true;
+    await page.waitForTimeout(1000);
+  }
+  return false;
+}
+
+/**
+ * Con la sesión viva, GNP no muestra su pantalla de entrada: /sesion regresa a /home. Si eso pasa, no hay que
+ * escribir claves: ya se está dentro (aunque la página de inicio no haya terminado de pintarse).
+ */
+async function sesionViva(page) {
+  await page.goto(`${PORTAL}/sesion`, { waitUntil: "domcontentloaded", timeout: 60_000 }).catch(() => {});
+  for (let i = 0; i < 10; i++) {
+    await page.waitForTimeout(1000);
+    if ((await page.locator("input[type=password]").filter({ visible: true }).count().catch(() => 0)) > 0) return false;
+    if (page.url().startsWith(`${PORTAL}/home`)) return true;
+  }
+  return false;
 }
 
 /** Dirección del marco del cotizador, si ya la tiene (lleva llave: no se imprime). */
@@ -617,7 +639,8 @@ export default {
   },
 
   camposClave: camposUsuario("Correo del Portal de Intermediarios"),
-  entrar(page, claves) {
+  async entrar(page, claves) {
+    if (await sesionViva(page)) return { ok: true };
     return entrarConFormulario(page, this, claves, {
       urlEntrada: `${PORTAL}/sesion`,
       usuario: (p) => p.locator("input[name^=correo]"),

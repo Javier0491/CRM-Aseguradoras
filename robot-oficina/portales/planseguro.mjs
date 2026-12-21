@@ -226,10 +226,28 @@ async function cotizarGMM(page, datos, { registrar } = {}) {
 
   // Estado del titular (lo pide el portal; define la tarifa).
   await abrirCotizador(p, registrar);
-  const estados = await p.$$eval("#state option", (os) => os.map((o) => ({ value: o.value, texto: o.textContent.trim() })));
+  // La lista de estados llega después de pintar el formulario: se espera a que traiga opciones (el 2026-12-21
+  // se leyó vacía y dijo que no tenía JALISCO).
+  let estados = [];
+  for (let i = 0; i < 20; i++) {
+    estados = await p
+      .$$eval("#state option", (os) => os.map((o) => ({ value: o.value, texto: o.textContent.trim() })))
+      .catch(() => []);
+    estados = estados.filter((o) => o.value && o.texto && !/^selecciona/i.test(o.texto));
+    if (estados.length > 5) break;
+    await p.waitForTimeout(1000);
+  }
   const buscado = normalizar(datos.estado || estadoDeCP(datos.codigoPostal) || "");
-  const estado = estados.find((o) => normalizar(o.texto) === buscado);
-  if (!estado) throw new ErrorCotizacion(`Plan Seguro no tiene el estado «${datos.estado ?? datos.codigoPostal ?? "?"}» en su lista.`);
+  const unico = (xs) => (xs.length === 1 ? xs[0] : undefined);
+  const sinPrefijo = (t) => normalizar(t).replace(/^ESTADO DE /, "").replace(/\s+/g, " ").trim();
+  const estado =
+    estados.find((o) => normalizar(o.texto) === buscado) ??
+    estados.find((o) => sinPrefijo(o.texto) === sinPrefijo(buscado)) ??
+    unico(estados.filter((o) => buscado.length >= 4 && sinPrefijo(o.texto).includes(sinPrefijo(buscado))));
+  if (!estado) {
+    const muestra = estados.length ? `Tiene: ${estados.slice(0, 8).map((o) => o.texto).join(", ")}…` : "La lista de estados no cargó.";
+    throw new ErrorCotizacion(`Plan Seguro no tiene el estado «${datos.estado ?? datos.codigoPostal ?? "?"}» en su lista. ${muestra}`);
+  }
 
   // Personas.
   const ns = nombres(asegurados);
