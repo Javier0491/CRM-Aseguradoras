@@ -488,13 +488,13 @@ export function FormularioCotizacion({
             <legend className="text-sm font-medium">Vehículo</legend>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <Campo id="cot-anio" etiqueta="Año modelo">
-                <Input id="cot-anio" inputMode="numeric" maxLength={4} value={vehiculo.anio} onChange={v("anio")} placeholder="2017" />
+                <Input id="cot-anio" inputMode="numeric" maxLength={4} value={vehiculo.anio} onChange={v("anio")} placeholder="Ej. 2017" />
               </Campo>
               <Campo id="cot-marca" etiqueta="Marca">
-                <Input id="cot-marca" value={vehiculo.marca} onChange={v("marca")} placeholder="MAZDA" />
+                <Input id="cot-marca" value={vehiculo.marca} onChange={v("marca")} placeholder="Ej. MAZDA" />
               </Campo>
               <Campo id="cot-modelo" etiqueta="Modelo (submarca)">
-                <Input id="cot-modelo" value={vehiculo.modelo} onChange={v("modelo")} placeholder="MAZDA 3" />
+                <Input id="cot-modelo" value={vehiculo.modelo} onChange={v("modelo")} placeholder="Ej. MAZDA 3" />
               </Campo>
               <Campo id="cot-transmision" etiqueta="Transmisión">
                 <Opciones
@@ -517,7 +517,7 @@ export function FormularioCotizacion({
                       : undefined
                   }
                 >
-                  <Input id="cot-version" value={vehiculo.version} onChange={v("version")} placeholder="I TOURING 4P" />
+                  <Input id="cot-version" value={vehiculo.version} onChange={v("version")} placeholder="Ej. I TOURING 4P" />
                 </Campo>
               </div>
               <Campo id="cot-serie" etiqueta="Número de serie (opcional)">
@@ -563,7 +563,7 @@ export function FormularioCotizacion({
                   maxLength={5}
                   value={conductor.codigoPostal}
                   onChange={(e) => setConductor((x) => ({ ...x, codigoPostal: e.target.value.replace(/\D/g, "") }))}
-                  placeholder="62260"
+                  placeholder="Ej. 62260"
                 />
               </Campo>
               <div className="sm:col-span-2 lg:col-span-1">
@@ -572,7 +572,7 @@ export function FormularioCotizacion({
                 </Campo>
               </div>
               <Campo id="cot-municipio" etiqueta="Municipio" ayuda={ayudaSi("pideMunicipio")}>
-                <Input id="cot-municipio" value={conductor.municipio} onChange={c("municipio")} className="uppercase" placeholder="CUERNAVACA" />
+                <Input id="cot-municipio" value={conductor.municipio} onChange={c("municipio")} className="uppercase" placeholder="Ej. CUERNAVACA" />
               </Campo>
               <Campo
                 id="cot-nacimiento"

@@ -1,18 +1,18 @@
 import { NextResponse } from "next/server";
 
 import { getAlmacen } from "@/lib/archivos/almacen";
-import { esAdmin, getUsuarioCrm } from "@/lib/auth/dal";
+import { getUsuarioCrm } from "@/lib/auth/dal";
 import { CLAVE_ZIP_ROBOT } from "@/lib/cotizador/reglas";
 
 /**
- * GET /cotizador/robot/descargar — el .zip del robot de oficina (ZenSecure-Robot.zip), para el
- * administrador. Redirige a una URL firmada de corta vigencia. El .zip no lleva llaves: la llave se
+ * GET /cotizador/robot/descargar — el .zip del robot de oficina (ZenSecure-Robot.zip), solo para el
+ * superadmin. Redirige a una URL firmada de corta vigencia. El .zip no lleva llaves: la llave se
  * pega la primera vez que arranca.
  */
 export async function GET() {
   const user = await getUsuarioCrm();
   if (!user) return NextResponse.json({ ok: false, error: "No autenticado." }, { status: 401 });
-  if (!esAdmin(user)) return NextResponse.json({ ok: false, error: "Solo un administrador descarga el robot." }, { status: 403 });
+  if (!user.superadmin) return NextResponse.json({ ok: false, error: "Solo el superadmin descarga el robot." }, { status: 403 });
 
   try {
     const almacen = getAlmacen();

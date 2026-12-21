@@ -178,7 +178,7 @@ export function EnviarEndoso({
               onKeyDown={(e) => e.key === "Enter" && !pendiente && enviar()}
               disabled={pendiente}
               maxLength={1000}
-              placeholder="correo@ejemplo.com, otro@ejemplo.com"
+              placeholder="Ej. correo@ejemplo.com, otro@ejemplo.com"
               aria-invalid={errorCco ? true : undefined}
               aria-describedby={`${ccoId}-ayuda`}
             />

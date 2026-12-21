@@ -1223,7 +1223,7 @@ export function PolizaForm({
               onChange={(e) => setCco(e.target.value)}
               disabled={bloqueado}
               maxLength={1000}
-              placeholder="correo@ejemplo.com, otro@ejemplo.com"
+              placeholder="Ej. correo@ejemplo.com, otro@ejemplo.com"
               aria-invalid={errorCco ? true : undefined}
               aria-describedby="agradecer-cco-ayuda"
             />

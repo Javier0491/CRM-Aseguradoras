@@ -26,8 +26,11 @@ function haceCuanto(min: number) {
   return h < 48 ? `hace ${h} h` : `hace ${Math.round(h / 24)} días`;
 }
 
-/** Estado del robot de la oficina y, para el administrador, su llave. */
-export function PanelRobot({ estado, esAdmin }: { estado: EstadoRobot; esAdmin: boolean }) {
+/**
+ * Estado del robot de la oficina. El superadmin ve el panel completo (descarga y llave); los demás roles,
+ * solo una línea discreta con si está encendido, para que no les estorbe.
+ */
+export function PanelRobot({ estado, esSuperadmin }: { estado: EstadoRobot; esSuperadmin: boolean }) {
   const [llave, setLlave] = React.useState<string | null>(null);
   const [copiada, setCopiada] = React.useState(false);
   const [ocupado, startTransition] = React.useTransition();
@@ -35,7 +38,7 @@ export function PanelRobot({ estado, esAdmin }: { estado: EstadoRobot; esAdmin: 
   const min = estado.minutosDesdeVisto;
   const activo = min !== null && min < MINUTOS_ROBOT_ACTIVO;
   const texto = !estado.configurado
-    ? "Sin configurar: un administrador debe generar la llave del robot."
+    ? "Sin configurar: el superadmin debe generar la llave del robot."
     : min === null
       ? "Llave lista, pero el robot todavía no se ha conectado."
       : activo
@@ -74,23 +77,30 @@ export function PanelRobot({ estado, esAdmin }: { estado: EstadoRobot; esAdmin: 
     }
   }
 
+  const punto = activo ? "bg-success" : estado.configurado ? "bg-warning" : "bg-muted-foreground";
+
+  if (!esSuperadmin) {
+    return (
+      <p className="flex items-center gap-2 text-xs text-muted-foreground">
+        <span aria-hidden className={cn("size-2 shrink-0 rounded-full", punto)} />
+        <span>
+          Robot cotizador: {activo ? "encendido" : estado.configurado ? "apagado; las cotizaciones esperan a que vuelva" : "sin configurar"}
+        </span>
+      </p>
+    );
+  }
+
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-lg border px-4 py-3">
       <span className="relative flex size-9 shrink-0 items-center justify-center rounded-md border bg-background text-primary">
         <Bot className="size-4" />
-        <span
-          aria-hidden
-          className={cn(
-            "absolute -top-0.5 -right-0.5 size-2.5 rounded-full ring-2 ring-background",
-            activo ? "bg-success" : estado.configurado ? "bg-warning" : "bg-muted-foreground"
-          )}
-        />
+        <span aria-hidden className={cn("absolute -top-0.5 -right-0.5 size-2.5 rounded-full ring-2 ring-background", punto)} />
       </span>
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium">Robot cotizador</p>
         <p className="text-xs text-muted-foreground">{texto}</p>
       </div>
-      {esAdmin && (
+      {esSuperadmin && (
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" asChild>
             <a href="/cotizador/robot/descargar" title="Para la computadora de la oficina: Windows y Google Chrome">

@@ -279,7 +279,8 @@ export async function cambiarCanalCotizador(clave: unknown, ramo: unknown, elecc
  */
 export async function generarLlaveRobot(): Promise<{ ok: true; llave: string } | { ok: false; error: string }> {
   const admin = await getAdmin();
-  if (!admin) return { ok: false, error: "Solo un administrador puede generar la llave del robot." };
+  // El robot (descarga y llave) es cosa del superadmin: a la vista no estorba a los demás roles.
+  if (!admin?.superadmin) return { ok: false, error: "Solo el superadmin puede generar la llave del robot." };
   const llave = generarLlave();
   await db.$transaction(async (tx) => {
     await tx.agencia.update({
@@ -299,7 +300,7 @@ export async function generarLlaveRobot(): Promise<{ ok: true; llave: string } |
 /** Revoca la llave del robot (solo ADMIN): la computadora de la oficina deja de poder cotizar. */
 export async function revocarLlaveRobot(): Promise<Resultado> {
   const admin = await getAdmin();
-  if (!admin) return { ok: false, error: "Solo un administrador puede revocar la llave del robot." };
+  if (!admin?.superadmin) return { ok: false, error: "Solo el superadmin puede revocar la llave del robot." };
   await db.$transaction(async (tx) => {
     await tx.agencia.update({
       where: { id: admin.agenciaId },

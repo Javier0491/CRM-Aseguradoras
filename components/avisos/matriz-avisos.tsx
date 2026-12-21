@@ -80,7 +80,7 @@ export function MatrizAvisos({ correoCopia, aseguradoras }: { correoCopia: strin
             value={copia}
             maxLength={254}
             autoComplete="off"
-            placeholder="servicios@tuagencia.com"
+            placeholder="Ej. servicios@tuagencia.com"
             onChange={(e) => {
               setCopia(e.target.value);
               setError(null);

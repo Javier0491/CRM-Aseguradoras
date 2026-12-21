@@ -121,7 +121,7 @@ export function AjustesOperacion({
               name="correoServicio"
               type="email"
               defaultValue={correoServicio ?? ""}
-              placeholder="servicio@tuagencia.com"
+              placeholder="Ej. servicio@tuagencia.com"
               maxLength={254}
               autoComplete="off"
               className="max-w-sm"

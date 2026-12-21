@@ -221,7 +221,7 @@ export function FormularioGMM({
                 />
               </Campo>
               <Campo id="gmm-municipio" etiqueta="Municipio">
-                <Input id="gmm-municipio" value={municipio} onChange={(e) => setMunicipio(e.target.value)} placeholder="ZAPOPAN" />
+                <Input id="gmm-municipio" value={municipio} onChange={(e) => setMunicipio(e.target.value)} placeholder="Ej. ZAPOPAN" />
               </Campo>
             </div>
           </fieldset>

@@ -88,7 +88,7 @@ export function ConfigurarApiDialog({
               id={`${prefijo}-endpoint`}
               type="url"
               inputMode="url"
-              placeholder="https://api.aseguradora.com/v1"
+              placeholder="Ej. https://api.aseguradora.com/v1"
               defaultValue={aseguradora.api_endpoint ?? ""}
               className="font-mono"
             />

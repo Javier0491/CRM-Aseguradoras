@@ -55,7 +55,7 @@ export default async function MulticotizadorPage({ searchParams }: PageProps<"/c
       <SelectorRamo actual={ramo} />
       {conFormulario && estado ? (
         <>
-          <PanelRobot estado={estado} esAdmin={admin} />
+          <PanelRobot estado={estado} esSuperadmin={user.superadmin} />
           <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
             {ramo === "GMM" ? (
               <FormularioGMM key={correccionGMM?.id ?? "nueva"} hoy={hoyISO()} aseguradoras={aseguradoras} correccion={correccionGMM} />

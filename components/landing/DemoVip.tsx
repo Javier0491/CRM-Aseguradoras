@@ -120,7 +120,7 @@ function FormularioDemo({
               {...props}
               type="email"
               autoComplete="email"
-              placeholder="nombre@tucorreduria.mx"
+              placeholder="Ej. nombre@tucorreduria.mx"
               maxLength={MAX_DEMO.correo}
               defaultValue={valores?.correo}
               className={CLASE_CAMPO}

@@ -459,7 +459,7 @@ export function PrevioCancelar({
                 maxLength={1000}
                 inputMode="email"
                 autoComplete="off"
-                placeholder="correo@ejemplo.com, otro@ejemplo.com"
+                placeholder="Ej. correo@ejemplo.com, otro@ejemplo.com"
                 aria-invalid={errorCco ? true : undefined}
                 onChange={(e) => setCco(e.target.value)}
               />
