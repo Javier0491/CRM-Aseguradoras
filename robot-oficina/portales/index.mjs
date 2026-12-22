@@ -16,7 +16,6 @@
 
 import qualitas from "./qualitas.mjs";
 import zurich from "./zurich.mjs";
-import mapfre from "./mapfre.mjs";
 import elpotosi from "./elpotosi.mjs";
 import hdi from "./hdi.mjs";
 import afirme from "./afirme.mjs";
@@ -24,6 +23,6 @@ import gnp from "./gnp.mjs";
 import metlife from "./metlife.mjs";
 import planseguro from "./planseguro.mjs";
 
-export const PORTALES = [qualitas, zurich, mapfre, elpotosi, hdi, afirme, gnp, metlife, planseguro];
+export const PORTALES = [qualitas, zurich, elpotosi, hdi, afirme, gnp, metlife, planseguro];
 
 export const porClave = (clave) => PORTALES.find((p) => p.clave === clave) ?? null;

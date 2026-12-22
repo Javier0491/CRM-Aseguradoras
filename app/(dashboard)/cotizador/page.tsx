@@ -6,10 +6,10 @@ import { FormularioCotizacion, type CorreccionAuto } from "@/components/cotizado
 import { FormularioGMM, type CorreccionGMM } from "@/components/cotizador/formulario-gmm";
 import { ListaCotizaciones } from "@/components/cotizador/lista-cotizaciones";
 import { PanelRobot } from "@/components/cotizador/panel-robot";
-import { RamoPendiente, ramoDeParametro, SelectorRamo } from "@/components/cotizador/ramos";
+import { ramoDeParametro, SelectorRamo } from "@/components/cotizador/ramos";
 import { EncabezadoModulo } from "@/components/layout/encabezado-modulo";
 import { esAdmin, requireUsuarioCrm } from "@/lib/auth/dal";
-import { aseguradorasDelRamo, RAMOS_CON_FORMULARIO } from "@/lib/cotizador/aseguradoras";
+import { aseguradorasDelRamo } from "@/lib/cotizador/aseguradoras";
 import { getClavesPortal, getConfigCanales, getEstadoRobot, getSolicitudes, type SolicitudVista } from "@/lib/cotizador/queries";
 import { hoyISO } from "@/lib/format";
 
@@ -32,13 +32,9 @@ export default async function MulticotizadorPage({ searchParams }: PageProps<"/c
   const admin = esAdmin(user);
   const config = await getConfigCanales(user.agenciaId);
   const aseguradoras = aseguradorasDelRamo(ramo, config);
-  const conFormulario = RAMOS_CON_FORMULARIO.includes(ramo);
-  const [solicitudes, estado] = conFormulario
-    ? await Promise.all([getSolicitudes(user, ramo), getEstadoRobot(user.agenciaId)])
-    : [[], null];
+  const [solicitudes, estado] = await Promise.all([getSolicitudes(user, ramo), getEstadoRobot(user.agenciaId)]);
   // «Claves» de cada portal en Conexiones: solo el administrador las ve (nunca los valores).
-  const robot = estado ?? (admin ? await getEstadoRobot(user.agenciaId) : null);
-  const claves = admin ? await getClavesPortal(user.agenciaId, robot?.llavePublica?.huella ?? null) : {};
+  const claves = admin ? await getClavesPortal(user.agenciaId, estado.llavePublica?.huella ?? null) : {};
   const corregir = correccionDe(solicitudes, params.corregir);
   const correccionAuto: CorreccionAuto | null =
     corregir?.s.ramo === "AUTOS" ? { id: corregir.s.id, datos: corregir.s.datos, aseguradoras: corregir.aseguradoras } : null;
@@ -53,28 +49,22 @@ export default async function MulticotizadorPage({ searchParams }: PageProps<"/c
         descripcion="Captura los datos una vez y cotiza en todas las aseguradoras conectadas: por robot (el portal con la sesión de la oficina) o por API."
       />
       <SelectorRamo actual={ramo} />
-      {conFormulario && estado ? (
-        <>
-          <PanelRobot estado={estado} esSuperadmin={user.superadmin} />
-          <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-            {ramo === "GMM" ? (
-              <FormularioGMM key={correccionGMM?.id ?? "nueva"} hoy={hoyISO()} aseguradoras={aseguradoras} correccion={correccionGMM} />
-            ) : (
-              <FormularioCotizacion key={correccionAuto?.id ?? "nueva"} hoy={hoyISO()} aseguradoras={aseguradoras} correccion={correccionAuto} />
-            )}
-            <ListaCotizaciones solicitudes={solicitudes} portales={estado.portales} />
-          </div>
-        </>
-      ) : (
-        <RamoPendiente ramo={ramo} />
-      )}
+      <PanelRobot estado={estado} esSuperadmin={user.superadmin} />
+      <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        {ramo === "GMM" ? (
+          <FormularioGMM key={correccionGMM?.id ?? "nueva"} hoy={hoyISO()} aseguradoras={aseguradoras} correccion={correccionGMM} />
+        ) : (
+          <FormularioCotizacion key={correccionAuto?.id ?? "nueva"} hoy={hoyISO()} aseguradoras={aseguradoras} correccion={correccionAuto} />
+        )}
+        <ListaCotizaciones solicitudes={solicitudes} portales={estado.portales} />
+      </div>
       <ConexionesAseguradoras
         ramo={ramo}
         aseguradoras={aseguradoras}
         esAdmin={admin}
-        sesiones={estado?.portales ?? {}}
-        llavePublica={admin ? (robot?.llavePublica ?? null) : null}
-        camposClave={admin ? (robot?.camposClave ?? {}) : {}}
+        sesiones={estado.portales}
+        llavePublica={admin ? estado.llavePublica : null}
+        camposClave={admin ? estado.camposClave : {}}
         claves={claves}
       />
     </>

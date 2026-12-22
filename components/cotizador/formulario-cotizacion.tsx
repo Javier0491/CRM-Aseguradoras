@@ -719,7 +719,7 @@ export function FormularioCotizacion({
                     />
                     <span className="min-w-0 flex-1 truncate">{a.nombre}</span>
                     <span className="shrink-0 text-[11px] text-muted-foreground">
-                      {a.apagada ? "Apagada" : a.canal === "API" ? "API (pronto)" : a.canal === "ROBOT" ? "Robot" : "Próximamente"}
+                      {a.canal === "ROBOT" ? "Robot" : a.canal === "API" ? "API" : "Apagada"}
                     </span>
                   </label>
                 );

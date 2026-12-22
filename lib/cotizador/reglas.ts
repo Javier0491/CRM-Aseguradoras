@@ -32,13 +32,6 @@ export const ASEGURADORAS_COTIZADOR = {
     pideNombre: false,
     pideMunicipio: false,
   },
-  MAPFRE: {
-    nombre: "Mapfre",
-    portal: "https://zonaliados.mapfre.com.mx/zonaliados/Index.aspx",
-    pideConductor: true,
-    pideNombre: true,
-    pideMunicipio: false,
-  },
   AFIRME: {
     nombre: "Afirme",
     portal: "https://www.afirmeseguros.com/cercania360/#/inicio",

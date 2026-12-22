@@ -92,14 +92,13 @@ export function ConexionesAseguradoras({
         <ul className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
           {aseguradoras.map((a) => {
             const actual: EleccionCanal | null = a.apagada ? "APAGADO" : a.canal;
-            const sinCanal = a.disponibles.length === 0;
             const sesion = a.canal === "ROBOT" ? sesionDelPortal(sesiones[a.clave]) : null;
             return (
               <li key={a.clave} className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2">
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium">{a.nombre}</p>
                   <p className="text-[11px] text-muted-foreground" title={sesion?.detalle}>
-                    {sinCanal ? "Próximamente: falta robot o API" : a.canal === null ? "Apagada" : a.canal === "API" ? "Por API" : "Por robot"}
+                    {a.canal === null ? "Apagada" : a.canal === "API" ? "Por API" : "Por robot"}
                     {sesion && (
                       <>
                         {" · "}
@@ -121,7 +120,7 @@ export function ConexionesAseguradoras({
                     />
                   )}
                   {OPCIONES.map((o) => {
-                    const disponible = o.valor === "APAGADO" ? !sinCanal : a.disponibles.includes(o.valor);
+                    const disponible = o.valor === "APAGADO" || a.disponibles.includes(o.valor);
                     const elegida = actual === o.valor;
                     return (
                       <button
@@ -130,7 +129,7 @@ export function ConexionesAseguradoras({
                         role="radio"
                         aria-checked={elegida}
                         disabled={!esAdmin || !disponible || ocupada !== null}
-                        title={disponible ? o.etiqueta : o.valor === "APAGADO" ? "No hay nada que apagar todavía" : motivoNoDisponible(o.valor)}
+                        title={disponible ? o.etiqueta : motivoNoDisponible(o.valor)}
                         onClick={() => !elegida && elegir(a.clave, o.valor)}
                         className={cn(
                           "flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition-colors",

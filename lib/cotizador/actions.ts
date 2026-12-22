@@ -8,6 +8,7 @@ import { getAdmin, getUsuarioCrm, type UsuarioSesion } from "@/lib/auth/dal";
 import { registrarBitacora } from "@/lib/bitacora/registrar";
 import {
   canalDe,
+  canalesDisponibles,
   claveCanal,
   leerConfigCanales,
   nombreAseguradora,
@@ -193,9 +194,10 @@ export async function elegirVersionCotizacion(id: unknown, version: unknown): Pr
   if (typeof id !== "string" || typeof version !== "string") return { ok: false, error: "Datos inválidos." };
   const s = await db.solicitudCotizacion.findFirst({
     where: { id, agenciaId: user.agenciaId, ramo: "AUTOS", estado: "ERROR", ...(user.soloSuCartera ? { creadoPorId: user.id } : {}) },
-    select: { datos: true, error: true },
+    select: { aseguradora: true, datos: true, error: true },
   });
   if (!s) return { ok: false, error: "Esa cotización ya no espera versión." };
+  if (canalesDisponibles(s.aseguradora, "AUTOS").length === 0) return { ok: false, error: yaNoSeCotiza(s.aseguradora) };
   // Solo una de las que ofreció el portal: así el robot la encuentra tal cual.
   if (!opcionesDeVersion(s.error)?.includes(version)) return { ok: false, error: "Esa versión no está entre las que dio la aseguradora." };
   const datos = s.datos as unknown as DatosCotizacionAuto;
@@ -225,18 +227,24 @@ export async function cancelarSolicitudCotizacion(id: string): Promise<Resultado
   return count === 1 ? { ok: true } : { ok: false, error: "La cotización ya terminó o no existe." };
 }
 
+/** Aseguradora que salió del multicotizador (p. ej. Mapfre): volver a formarla la dejaría en espera para siempre. */
+const yaNoSeCotiza = (aseguradora: string) => `${nombreAseguradora(aseguradora)} ya no se cotiza en el Multicotizador.`;
+
 /** Vuelve a poner en la fila una solicitud que falló o se canceló. */
 export async function reintentarSolicitudCotizacion(id: string): Promise<Resultado> {
   const user = await getUsuarioCrm();
   if (!user) return { ok: false, error: "Tu sesión venció. Vuelve a iniciar sesión." };
   if (typeof id !== "string") return { ok: false, error: "Datos inválidos." };
+  const where = {
+    id,
+    agenciaId: user.agenciaId,
+    estado: { in: ["ERROR", "CANCELADA"] as ("ERROR" | "CANCELADA")[] },
+    ...(user.soloSuCartera ? { creadoPorId: user.id } : {}),
+  };
+  const s = await db.solicitudCotizacion.findFirst({ where, select: { aseguradora: true, ramo: true } });
+  if (s && canalesDisponibles(s.aseguradora, s.ramo as RamoCotizador).length === 0) return { ok: false, error: yaNoSeCotiza(s.aseguradora) };
   const { count } = await db.solicitudCotizacion.updateMany({
-    where: {
-      id,
-      agenciaId: user.agenciaId,
-      estado: { in: ["ERROR", "CANCELADA"] },
-      ...(user.soloSuCartera ? { creadoPorId: user.id } : {}),
-    },
+    where,
     data: { estado: "PENDIENTE", error: null, tomadaAt: null, terminadaAt: null },
   });
   revalidatePath("/cotizador");

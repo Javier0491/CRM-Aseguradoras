@@ -5,7 +5,8 @@
 // - ROBOT: el robot de la oficina cotiza en el portal con la sesión abierta (puente mientras llega la API).
 // - API: el CRM pregunta directo al servicio web de la aseguradora (ninguna conectada todavía).
 // Cada agencia elige en Multicotizador → Conexiones cuál usar (o apagarla) entre los disponibles; si no
-// eligió, se usa la API si existe y si no el robot. Sin ninguno, la aseguradora sale "próximamente".
+// eligió, se usa la API si existe y si no el robot. Las que no tienen ninguno no se muestran (decisión del
+// dueño, 2026-12-22): siguen en el catálogo para cuando se conecten y para nombrar cotizaciones viejas.
 //
 // Los ramos por aseguradora son la lista que dio el dueño el 2026-11-18, con lo que se vio en el
 // escaneo de portales y lo que vende cada una en el mercado; están por confirmar con las ejecutivas.
@@ -23,7 +24,7 @@ export const ETIQUETA_RAMO: Record<RamoCotizador, string> = {
   FIANZAS: "Fianzas",
 };
 
-/** Ramos con formulario en el multicotizador; los demás muestran sus conexiones y lo que pedirán. */
+/** Ramos con formulario en el multicotizador: son las únicas pestañas que se ven; los demás están ocultos. */
 export const RAMOS_CON_FORMULARIO: readonly RamoCotizador[] = ["AUTOS", "GMM"];
 
 export type CanalCotizacion = "ROBOT" | "API";
@@ -58,12 +59,8 @@ export const CATALOGO_ASEGURADORAS = {
     portal: "https://portalintermediarios.gnp.com.mx/home/dashboard",
   },
   AXA: { nombre: "AXA", ramos: ["AUTOS", "GMM", "VIDA", "DANOS"] },
-  MAPFRE: {
-    nombre: "Mapfre",
-    ramos: ["AUTOS", "GMM", "VIDA", "ACCIDENTES", "DANOS"],
-    robot: ["AUTOS"],
-    portal: "https://zonaliados.mapfre.com.mx/zonaliados/Index.aspx",
-  },
+  // Mapfre se quitó del robot el 2026-12-22: su portal pide un código por correo en cada entrada.
+  MAPFRE: { nombre: "Mapfre", ramos: ["AUTOS", "GMM", "VIDA", "ACCIDENTES", "DANOS"] },
   HDI: { nombre: "HDI", ramos: ["AUTOS", "GMM", "DANOS"], robot: ["AUTOS"], portal: "https://smartoffice.hdi.com.mx/dashboard" },
   ANA: { nombre: "ANA Seguros", ramos: ["AUTOS"] },
   ZURICH: { nombre: "Zurich", ramos: ["AUTOS", "GMM", "DANOS"], robot: ["AUTOS"], portal: "https://miportal.zurich.com.mx/agente/inicio" },
@@ -122,17 +119,17 @@ export function canalDe(clave: string, ramo: RamoCotizador, config: ConfigCanale
 export type AseguradoraDelRamo = {
   clave: ClaveAseguradora;
   nombre: string;
-  /** Canal que se usará (null = apagada o sin canal). */
+  /** Canal que se usará (null = apagada). */
   canal: CanalCotizacion | null;
   disponibles: CanalCotizacion[];
   /** La agencia la apagó a propósito. */
   apagada: boolean;
 };
 
-/** Aseguradoras que venden el ramo, primero las que ya se pueden cotizar y luego por nombre. */
+/** Aseguradoras que ya se pueden cotizar en el ramo: primero las encendidas y luego por nombre. */
 export function aseguradorasDelRamo(ramo: RamoCotizador, config: ConfigCanales = {}): AseguradoraDelRamo[] {
   return (Object.keys(CATALOGO_ASEGURADORAS) as ClaveAseguradora[])
-    .filter((k) => ficha(k).ramos.includes(ramo))
+    .filter((k) => canalesDisponibles(k, ramo).length > 0)
     .map((k) => {
       const disponibles = canalesDisponibles(k, ramo);
       return {
@@ -140,7 +137,7 @@ export function aseguradorasDelRamo(ramo: RamoCotizador, config: ConfigCanales =
         nombre: ficha(k).nombre,
         canal: canalDe(k, ramo, config),
         disponibles,
-        apagada: disponibles.length > 0 && config[claveCanal(k, ramo)] === "APAGADO",
+        apagada: config[claveCanal(k, ramo)] === "APAGADO",
       };
     })
     .sort((a, b) => Number(b.canal !== null) - Number(a.canal !== null) || a.nombre.localeCompare(b.nombre, "es"));
