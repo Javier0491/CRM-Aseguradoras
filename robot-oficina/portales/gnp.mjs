@@ -101,27 +101,54 @@ async function direccionCotizador(page, intento, paso) {
 
   // 1. La pestaña «Autos» (con el icono del carro), junto a Vida, GMM y Daños. Hay otros textos «Autos»
   //    escondidos en la página (un título y el desplegable de las otras pestañas): solo vale uno visible.
+  //    La burbuja del asistente «¡Bienvenido!» (chat QUICKLY) puede tapar las pestañas: se minimiza antes.
+  await page.locator("#modal-main.chat .btn-close").filter({ visible: true }).first().click({ timeout: 3000 }).catch(() => {});
   const pestana = page.getByRole("tab", { name: /^\s*Autos\b/ }).filter({ visible: true }).first();
   const pestanaTexto = page.getByText("Autos", { exact: true }).filter({ visible: true }).first();
   const enPestana = await pestana
     .waitFor({ state: "visible", timeout: 20_000 })
     .then(() => true)
     .catch(() => false);
-  await (enPestana ? pestana : pestanaTexto).click({ timeout: 15_000 }).catch(() => {});
+  // Con la ventana angosta (visto el 2026-12-22) las pestañas solo muestran iconos, sin texto: van en el orden
+  // Vida, GMM, Autos, Daños, así que se usa la tercera.
+  const iconos = page.locator("[role=tab]").filter({ visible: true });
+  // (Ojo: la burbuja del chat también tiene un «Autos»; por eso los iconos van antes que buscar el texto.)
+  const soloIconos = !enPestana && (await iconos.count().catch(() => 0)) === 4;
+  await (enPestana ? pestana : soloIconos ? iconos.nth(2) : pestanaTexto).click({ timeout: 15_000 }).catch(() => {});
   await page.waitForTimeout(2000);
 
   // 2. En «Herramientas en línea → Individuales», el desplegable «Autos» de la pestaña ya abierta.
-  for (let i = 0; i < 3 && !(await cotiza().isVisible().catch(() => false)); i++) {
-    const desplegable = page.getByRole("tabpanel").filter({ visible: true }).getByText("Autos", { exact: true }).filter({ visible: true });
-    const alguno = (await desplegable.count().catch(() => 0)) > 0 ? desplegable.first() : page.getByText("Autos", { exact: true }).filter({ visible: true }).last();
-    await alguno.click({ timeout: 10_000 }).catch(() => {});
-    await page.waitForTimeout(2000);
+  //    Puede haber dos «Autos» visibles (con la ventana angosta, el título bajo los iconos y el desplegable): se
+  //    prueba del último al primero, porque el desplegable va abajo; un clic de más lo cerraría, por eso se revisa
+  //    «Cotiza» después de cada uno.
+  for (let i = 0; i < 2 && !(await cotiza().isVisible().catch(() => false)); i++) {
+    const enPanel = page.getByRole("tabpanel").filter({ visible: true }).getByText("Autos", { exact: true }).filter({ visible: true });
+    const lista = (await enPanel.count().catch(() => 0)) > 0 ? enPanel : page.getByText("Autos", { exact: true }).filter({ visible: true });
+    const total = await lista.count().catch(() => 0);
+    for (let k = total - 1; k >= 0 && !(await cotiza().isVisible().catch(() => false)); k--) {
+      if (await lista.nth(k).evaluate((e) => !!e.closest("#modal-main, .chat")).catch(() => true)) continue; // la burbuja del chat
+      await lista.nth(k).click({ timeout: 10_000 }).catch(() => {});
+      await page.waitForTimeout(2000);
+    }
   }
   if (!(await cotiza().isVisible().catch(() => false))) {
-    paso(`no se encontró «Cotiza» en Autos (pestaña ${enPestana ? "sí" : "no"} encontrada)`);
+    const activa = await page.evaluate(() => [...document.querySelectorAll("[role=tab]")].findIndex((t) => /active/.test(t.className))).catch(() => "?");
+    const autos = await page.getByText("Autos", { exact: true }).filter({ visible: true }).count().catch(() => "?");
+    paso(`no se encontró «Cotiza» en Autos (pestaña ${enPestana ? "con nombre" : soloIconos ? "por icono" : "no encontrada"}; activa ${activa}; «Autos» visibles ${autos})`);
     return null;
   }
   await cotiza().click({ timeout: 15_000 });
+  // A veces el clic en «Cotiza» no lleva a ningún lado (visto el 2026-12-22): si a los 10 s sigue en la misma
+  // página, se vuelve a abrir el desplegable si hace falta y se da clic otra vez.
+  for (let i = 0; i < 10 && page.url().includes("/home/cotiza"); i++) await page.waitForTimeout(1000);
+  if (page.url().includes("/home/cotiza")) {
+    if (!(await cotiza().isVisible().catch(() => false))) {
+      const enPanel = page.getByRole("tabpanel").filter({ visible: true }).getByText("Autos", { exact: true }).filter({ visible: true });
+      await enPanel.last().click({ timeout: 10_000 }).catch(() => {});
+      await page.waitForTimeout(2000);
+    }
+    await cotiza().click({ timeout: 15_000 }).catch(() => {});
+  }
 
   let src = await esperarMarco(page, 20);
   if (!src && page.url().includes("/home/pagina-iframe")) {
@@ -165,7 +192,20 @@ async function imprimirCotizacion(p, per, paso) {
   }
   paso("bajando el PDF de la cotización");
   await boton.scrollIntoViewIfNeeded().catch(() => {});
-  await boton.click({ timeout: 15_000 });
+  await boton.click({ timeout: 15_000 }).catch(async (e) => {
+    // Si algo lo tapa (visto el 2026-12-22), se anota qué es y se da el clic directo al botón.
+    const encima = await boton
+      .evaluate((b) => {
+        const r = b.getBoundingClientRect();
+        const x = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        return x === b || b.contains(x) ? "nada" : `${x?.tagName ?? "?"}.${String(x?.className ?? "").slice(0, 60)}`;
+      })
+      .catch(() => "?");
+    paso(`«Imprimir / Enviar cotización» no respondió al clic (lo tapa: ${encima}); se da clic directo`);
+    await boton.evaluate((b) => b.click()).catch(() => {
+      throw e;
+    });
+  });
   const aceptar = p.locator("input[name=esAceptar_btn]").filter({ visible: true }).first();
   await aceptar.waitFor({ state: "visible", timeout: 20_000 });
 
@@ -206,6 +246,14 @@ async function imprimirCotizacion(p, per, paso) {
     p.context().off("page", cerrar);
     // Aviso «Impresión de Cotización se realizó de manera exitosa»
     await p.locator(".ui-dialog:visible").getByRole("button", { name: /Aceptar/ }).first().click({ timeout: 5000 }).catch(() => {});
+    // En autos el aviso sale en otra ventanita (.esMensaje) con «Aceptar» (.esAceptarPop); si se queda abierta
+    // tapa todo lo demás (visto el 2026-12-22). Solo se acepta si es el aviso de la impresión.
+    const msj = p.locator(".esMensaje").filter({ visible: true }).first();
+    const texto = (await msj.innerText({ timeout: 3000 }).catch(() => "")).replace(/\s+/g, " ").trim();
+    if (texto) {
+      if (/impresi[oó]n|exitos|se realiz/i.test(texto)) await msj.locator(".esAceptarPop").first().click({ timeout: 5000 }).catch(() => {});
+      else paso(`GNP avisó: «${texto.slice(0, 150)}»`);
+    }
   }
 }
 

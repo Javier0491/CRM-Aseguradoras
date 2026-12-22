@@ -22,13 +22,18 @@
 //    #TablaDetalles2 trae las coberturas del paquete.
 //  - Prueba: Mazda 3 i Touring 2017 aut., C.P. 45110, RC 3M, GMO 200k, conductor 100k, 30 % → $12,892.31 anual.
 //  - Nunca «Guardar», «Enviar por correo» ni «Solicitar Póliza». «Imprimir» sí, para el PDF original (autorizado el 2026-12-16).
+//  - PDF (revisado en vivo el 2026-12-22): «Imprimir» (#btnImprimirCotizacion) abre la ventana «IMPRIMIR COTIZACIÓN»
+//    (#modalGuardarCotizacionImprimir) con datos del prospecto, ninguno obligatorio; su botón «Imprimir»
+//    (#btnGuardarImprimirCotizacion) guarda la cotización (…/GuardaCotizacion), la exporta (…/ExportarPDF) y muestra
+//    …/CotizadorWebPDF.aspx (application/pdf, 1 página, sin comisiones; el «30.00» junto a la clave es el descuento).
 
 import { ErrorCotizacion, SesionCerrada, aNumero, esperar, mejorOpcion, normalizar } from "../lib/pagina.mjs";
 import { versionConIA } from "../lib/version-ia.mjs";
 import { camposUsuario, entrarConFormulario } from "../lib/entrada.mjs";
 import { elegirMarca, elegirTipo } from "../lib/vehiculo.mjs";
 import { leerClaves } from "../lib/claves.mjs";
-import { pdfOriginal } from "../lib/pdf-portal.mjs";
+import { esPdf } from "../lib/pdf-portal.mjs";
+import { capturar } from "../lib/capturas.mjs";
 
 const SMART = "https://smartoffice.hdi.com.mx";
 const AUTOS = "https://autos.hdi.com.mx";
@@ -143,7 +148,13 @@ async function abrirCotizador(page, paso = () => {}) {
       motivo = await entrarAlCotizador(page);
       if (motivo) {
         paso(motivo);
-        break;
+        // Sin claves (o si no entraron), se intenta abrirlo desde SmartOffice, que sí puede seguir abierto.
+        const desdeSmart = await abrirAutosDesdeSmart(page);
+        if (desdeSmart) {
+          paso(`no se pudo reabrir desde SmartOffice: ${desdeSmart}`);
+          break;
+        }
+        motivo = null;
       }
       continue;
     }
@@ -239,16 +250,36 @@ async function elegirDeducible(page, cob, pedido, nombre) {
 /** Presiona «Calcular cotización» con clic real y espera la tarificación. Devuelve el cuerpo enviado. */
 async function calcular(page) {
   const boton = page.locator("#btnTarificar");
-  for (let i = 0; i < 20 && /botonDeshabilitado/.test((await boton.getAttribute("class")) ?? ""); i++) await esperar(500);
-  const pedido = page.waitForRequest((r) => /\/Tarificar$/.test(r.url()), { timeout: 30_000 }).catch(() => null);
-  const resp = page.waitForResponse((r) => /\/Tarificar$/.test(r.url()), { timeout: 90_000 }).catch(() => null);
-  await boton.click();
-  const [req, res] = await Promise.all([pedido, resp]);
+  const formas = () => page.evaluate(() => {
+    const d = document.querySelector("#divFormasPago");
+    return d && d.offsetParent && d.querySelector("label[contenido]") ? d.innerHTML : "";
+  });
+  const antes = await formas().catch(() => "");
+  // A veces el clic no llega (visto el 2026-12-22 al recalcular con descuento): si HDI no pide la tarificación en
+  // 15 s, se vuelve a dar clic (hasta 3 veces).
+  let req = null;
+  let res = null;
+  for (let intento = 1; intento <= 3 && !res; intento++) {
+    for (let i = 0; i < 20 && /botonDeshabilitado/.test((await boton.getAttribute("class")) ?? ""); i++) await esperar(500);
+    const pedido = page.waitForRequest((r) => /\/Tarificar$/.test(r.url()), { timeout: 15_000 }).catch(() => null);
+    const resp = page.waitForResponse((r) => /\/Tarificar$/.test(r.url()), { timeout: 90_000 }).catch(() => null);
+    await boton.scrollIntoViewIfNeeded().catch(() => {});
+    await boton.click();
+    req = await pedido;
+    if (req) res = await resp;
+  }
   if (!res) {
     const a = await alertas(page);
     throw new ErrorCotizacion(a.length ? `HDI no calculó: «${a.join(" · ").slice(0, 200)}»` : "HDI no calculó la cotización.");
   }
-  await esperar(2500);
+  // HDI dibuja las formas de pago unos segundos DESPUÉS de responder (visto el 2026-12-22): se espera a que
+  // aparezcan (o cambien, al recalcular) antes de leerlas o de buscar el campo de descuento.
+  for (let i = 0; i < 60; i++) {
+    const ahora = await formas().catch(() => "");
+    if (ahora && ahora !== antes) break;
+    await esperar(500);
+  }
+  await esperar(1500);
   let cuerpo = null;
   try {
     cuerpo = JSON.parse(req?.postData() ?? "null");
@@ -288,6 +319,76 @@ const EXTRAS = {
 };
 
 // ───────────────────────────── cotizar ─────────────────────────────
+
+/** Parte «NOMBRE(S) PATERNO MATERNO» en sus piezas (lo más común en México). */
+function partirNombre(completo) {
+  const p = String(completo ?? "").trim().toUpperCase().split(/\s+/).filter(Boolean);
+  if (p.length < 2) return { nombre: p.join(" "), paterno: "", materno: "" };
+  if (p.length === 2) return { nombre: p[0], paterno: p[1], materno: "" };
+  return { nombre: p.slice(0, -2).join(" "), paterno: p.at(-2), materno: p.at(-1) };
+}
+
+/**
+ * «Imprimir» → ventana del prospecto (se pone el nombre del conductor) → «Imprimir» → PDF de HDI.
+ * Devuelve { pdf, folio } o lanza con el motivo. Nunca «Guardar», «Enviar por correo» ni «Solicitar Póliza».
+ */
+async function imprimirPdf(page, datos, paso) {
+  const boton = page.locator("#btnImprimirCotizacion");
+  if (!(await boton.isVisible().catch(() => false))) throw new Error("no está el botón «Imprimir»");
+  await boton.scrollIntoViewIfNeeded().catch(() => {});
+  await boton.click();
+  const modal = page.locator("#modalGuardarCotizacionImprimir");
+  await modal.waitFor({ state: "visible", timeout: 20_000 }).catch(() => {
+    throw new Error("no se abrió la ventana «Imprimir cotización»");
+  });
+  // La ventana pide catálogos al abrir (ObtenerProveedoresAsistenciaBSS): se le da tiempo antes de llenar.
+  await esperar(3000);
+  const n = partirNombre(datos.conductor?.nombre);
+  for (const [id, valor] of [
+    ["#txtModalGuardaNombreImprimir", n.nombre],
+    ["#txtModalGuardaApellidoPaternoImprimir", n.paterno],
+    ["#txtModalGuardaApellidoMaternoImprimir", n.materno],
+  ]) {
+    if (valor) await modal.locator(id).fill(valor.slice(0, 25)).catch(() => {});
+  }
+  const ctx = page.context();
+  const vistos = [];
+  const anotar = (r) => {
+    if (/autos\.hdi\.com\.mx\/Paginas\/Cotizador\//i.test(r.url())) vistos.push(r.url().split("?")[0].split("/").pop());
+  };
+  ctx.on("response", anotar);
+  const guardada = ctx
+    .waitForEvent("response", { predicate: (r) => /\/GuardaCotizacion$/i.test(r.url()), timeout: 60_000 })
+    .then((r) => r.text())
+    .catch(() => "");
+  // ExportarPDF responde {"d":[37,80,68,70,…]}: los bytes del PDF. Después HDI lo muestra con CotizadorWebPDF.aspx.
+  const exportado = ctx
+    .waitForEvent("response", { predicate: (r) => /\/ExportarPDF$/i.test(r.url()), timeout: 90_000 })
+    .then((r) => r.json())
+    .then((j) => (Array.isArray(j?.d) ? Buffer.from(j.d) : null))
+    .catch(() => null);
+  await modal.locator("#btnGuardarImprimirCotizacion").click();
+  const pdf = await exportado;
+  ctx.off("response", anotar);
+  if (!esPdf(pdf)) {
+    const a = await alertas(page).catch(() => []);
+    throw new Error(`HDI no entregó el PDF de la cotización (respondió: ${vistos.join(", ") || "nada"}${a.length ? `; avisó «${a.join(" · ").slice(0, 120)}»` : ""})`);
+  }
+  // Se cierra lo que HDI haya abierto para mostrarlo.
+  await page.keyboard.press("Escape").catch(() => {});
+
+  // Folio: número de cotización que devuelve GuardaCotizacion (o el campo «No. de Cotización» de la pantalla).
+  const txt = await guardada;
+  let folio = (txt.match(/"(?:NumeroCotizacion|IdCotizacion|Cotizacion|Folio)[^"]*"\s*:\s*"?(\d{4,})/i) ?? [])[1] ?? null;
+  if (!folio) {
+    folio = await page
+      .evaluate(() => [...document.querySelectorAll("input")].find((i) => /cotizaci/i.test(i.id) && /^\d{6,}$/.test(i.value) && !/^0+$/.test(i.value))?.value ?? null)
+      .catch(() => null);
+  }
+  folio = folio ? folio.replace(/^0+(?=\d)/, "") : null;
+  paso(`PDF original de HDI (${Math.round(pdf.length / 1024)} KB, cotización ${folio ?? "?"})`);
+  return { pdf, folio };
+}
 
 async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
   const v = datos.vehiculo ?? {};
@@ -463,11 +564,16 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
         await page.keyboard.type("0");
         await page.keyboard.press("Tab");
       }
-      await campo.click();
-      await page.keyboard.press("Control+A");
-      await page.keyboard.type(String(tope), { delay: 60 });
-      await page.keyboard.press("Tab");
-      await esperar(1000);
+      // Se escribe con el teclado y se confirma que quedó (si HDI lo regresa a 0, se vuelve a escribir).
+      for (let i = 0; i < 3 && aNumero(await campo.inputValue()) !== tope; i++) {
+        await campo.scrollIntoViewIfNeeded().catch(() => {});
+        await campo.click();
+        await page.keyboard.press("Control+A");
+        await page.keyboard.type(String(tope), { delay: 60 });
+        await page.keyboard.press("Tab");
+        await esperar(1500);
+      }
+      if (aNumero(await campo.inputValue()) !== tope) avisos.push(`HDI no aceptó el descuento de ${tope} %.`);
       descuento = tope;
       paso(`descuento ${tope} % y recalculando`);
       cuerpo = (await calcular(page)) ?? cuerpo;
@@ -524,11 +630,15 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
     avisos.push(`Primer pago ${mia.filas["1er. Exhibición"]} y ${mia.filas["Recibos Sub."]} pagos subsecuentes de ${mia.filas["Importe"]}.`);
   }
   // PDF original: «Imprimir» de la cotización (autorizado el 2026-12-16). Nunca «Guardar» ni «Solicitar Póliza».
-  const pdf = await pdfOriginal(page, [/^\s*Imprimir\s*$/i], { paso, nombre: "HDI" });
-  if (!pdf) avisos.push("Precio de pantalla de HDI; no se pudo bajar su PDF.");
+  const impreso = await imprimirPdf(page, datos, paso).catch(async (e) => {
+    paso(`sin PDF de HDI: ${e instanceof Error ? e.message.split("\n")[0] : e}`);
+    await capturar(page, "HDI_pdf");
+    return { pdf: null, folio: null };
+  });
+  const pdf = impreso.pdf;
 
   const resultado = {
-    numeroCotizacion: null,
+    numeroCotizacion: impreso.folio,
     paquete: NOMBRE_PAQUETE[paquete],
     formaPago,
     primaTotal,

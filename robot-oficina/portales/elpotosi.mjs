@@ -16,13 +16,19 @@
 //    día); se escribe en #DesctoCom.
 //  - Formas de pago: #PlanesPago_{0..3}__NoRecibos / __PrimerRecibo / __OtrosRecibos / __Total (contado,
 //    semestral, trimestral, mensual), ya recalculadas.
-//  - Nunca «Ir a emisión». «Imprimir»/«Guardar» sí, para el PDF original (autorizado el 2026-12-16).
+//  - PDF (revisado en vivo el 2026-12-22, folio 155933745): los botones de abajo son <i class="btn">. «Vista previa»
+//    (VistaPrevia) manda la cotización (POST …/CotizadorAutos/Cotizacion, responde {FolioC}) y abre la ventana
+//    #imprimirCotizacion con un <embed id="eDocumento"> que apunta a …/Temporal/Cotizaciones/CotizacionAuto_<folio>.pdf:
+//    se pide ese archivo desde la página (2 páginas: datos, coberturas, formas de pago; sin comisiones) y se cierra con
+//    «Cerrar». «Guardar» solo guarda y avisa el folio en una ventana (sweet-alert) que hay que aceptar; no da PDF.
+//  - Nunca «Ir a emisión» ni «Enviar» (correo). El «Descargar» de la vista previa no hace falta.
 
 import { ErrorCotizacion, SesionCerrada, aNumero, ddmmaaaa, edad, esperar, mejorOpcion, normalizar } from "../lib/pagina.mjs";
 import { versionConIA } from "../lib/version-ia.mjs";
 import { estadoDeCP } from "../lib/estados.mjs";
 import { camposUsuario, prellenarFormulario } from "../lib/entrada.mjs";
-import { pdfOriginal } from "../lib/pdf-portal.mjs";
+import { esPdf } from "../lib/pdf-portal.mjs";
+import { capturar } from "../lib/capturas.mjs";
 
 const PORTAL = "https://portal.elpotosi.com.mx/Inicio/";
 const FORMULARIO = {
@@ -136,6 +142,53 @@ async function agregarOpcional(page, codigo) {
 
 // ───────────────────────────── cotizar ─────────────────────────────
 
+/**
+ * «Vista previa» → PDF de la cotización (lo guarda El Potosí con folio). Devuelve { pdf, folio } o lanza con el motivo.
+ * Nunca «Ir a emisión» ni «Enviar».
+ */
+async function vistaPrevia(page, paso) {
+  // Si quedó abierta una ventanita (p. ej. «Guardado exitoso»), se acepta antes.
+  await page.evaluate(() => document.querySelector(".sweet-alert.visible button.confirm")?.click()).catch(() => {});
+  const boton = page.locator("i.btn, button, input[type=button]").filter({ hasText: /^\s*Vista previa\s*$/i }).filter({ visible: true }).first();
+  if (!(await boton.count())) throw new Error("no está el botón «Vista previa»");
+  const folioResp = page
+    .waitForResponse((r) => /\/CotizadorAutos\/Cotizacion$/i.test(r.url()) && r.request().method() === "POST", { timeout: 60_000 })
+    .then((r) => r.json())
+    .then((j) => (j?.FolioC ? String(j.FolioC) : null))
+    .catch(() => null);
+  await boton.scrollIntoViewIfNeeded().catch(() => {});
+  await boton.click();
+  let src = null;
+  for (let i = 0; i < 60 && !src; i++) {
+    await esperar(1000);
+    src = await page.evaluate(() => {
+      const e = document.querySelector("#eDocumento");
+      const s = e?.getAttribute("src") ?? "";
+      return /CotizacionAuto_[\w-]+\.pdf/i.test(s) ? s : null;
+    });
+    if (!src) {
+      const aviso = await page.evaluate(() => document.querySelector(".sweet-alert.visible")?.innerText.replace(/\s+/g, " ").trim() ?? null).catch(() => null);
+      if (aviso && !/exitoso/i.test(aviso)) throw new Error(`El Potosí dijo: «${aviso.slice(0, 150)}»`);
+    }
+  }
+  if (!src) throw new Error("la vista previa no mostró el PDF");
+  const b64 = await page.evaluate(async (u) => {
+    const r = await fetch(u, { credentials: "include" });
+    if (!r.ok) return null;
+    const b = new Uint8Array(await r.arrayBuffer());
+    let s = "";
+    for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+    return btoa(s);
+  }, src);
+  const pdf = b64 ? Buffer.from(b64, "base64") : null;
+  await page.locator("#imprimirCotizacion .cerrarVistaPrevia").first().click({ timeout: 5000 }).catch(() => {});
+  if (!esPdf(pdf)) throw new Error("lo que mostró la vista previa no es un PDF");
+  const folio = (await folioResp) ?? (src.match(/CotizacionAuto_([\w-]+)\.pdf/i) ?? [])[1] ?? null;
+  paso(`PDF original de El Potosí (${Math.round(pdf.length / 1024)} KB, folio ${folio ?? "?"})`);
+  return { pdf, folio };
+}
+
+
 async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
   const v = datos.vehiculo ?? {};
   const cob = datos.coberturas ?? {};
@@ -148,9 +201,20 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
   if ((v.tipo ?? "AUTO") === "MOTO") throw new ErrorCotizacion("El robot no cotiza motos en El Potosí.");
 
   paso("abriendo el cotizador");
-  await page.goto(COTIZADOR, { waitUntil: "domcontentloaded", timeout: 60_000 });
+  // A veces El Potosí tarda más de un minuto en contestar (visto el 2026-12-22 en la PC del robot): un segundo intento.
+  let abierto = false;
+  for (let intento = 1; intento <= 2 && !abierto; intento++) {
+    if (intento > 1) paso("El Potosí tardó en abrir el cotizador; se intenta otra vez");
+    await page.goto(COTIZADOR, { waitUntil: "domcontentloaded", timeout: 90_000 }).catch(() => {});
+    if (/login/i.test(page.url())) break;
+    abierto = await page
+      .locator("#Ubicaciones")
+      .waitFor({ state: "visible", timeout: 30_000 })
+      .then(() => true)
+      .catch(() => false);
+  }
   try {
-    await page.locator("#Ubicaciones").waitFor({ state: "visible", timeout: 30_000 });
+    if (!abierto) throw new Error("sin cotizador");
   } catch {
     if (/login/i.test(page.url())) throw new SesionCerrada("El Potosí pide volver a entrar.");
     throw new ErrorCotizacion("No abrió el cotizador de El Potosí.");
@@ -354,12 +418,18 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
   });
   // PDF original (autorizado el 2026-12-16): «Imprimir»/«Descargar» si está; si no, «Guardar» la cotización.
   // Nunca «Ir a emisión».
-  const pdf = await pdfOriginal(page, [/^\s*(Imprimir|Descargar)( cotizaci[oó]n)?\s*$/i, /^\s*Guardar\s*$/i], { paso, nombre: "EL_POTOSI" });
-  if (!pdf) avisos.push("Precio de pantalla de El Potosí; no se pudo bajar su PDF.");
+  // PDF original (autorizado el 2026-12-16) con «Vista previa». Nunca «Ir a emisión» ni «Enviar».
+  const previa = await vistaPrevia(page, paso).catch(async (e) => {
+    paso(`sin PDF de El Potosí: ${e instanceof Error ? e.message.split("\n")[0] : e}`);
+    await capturar(page, "EL_POTOSI_pdf");
+    return { pdf: null, folio: null };
+  });
+  const pdf = previa.pdf;
+  if (previa.folio) avisos.push(`Cotización guardada en El Potosí con el folio ${previa.folio}.`);
 
   return {
     resultado: {
-      numeroCotizacion: null,
+      numeroCotizacion: previa.folio,
       paquete: boton,
       formaPago,
       primaTotal,

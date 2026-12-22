@@ -91,8 +91,16 @@ async function abrirCotizador(page) {
  */
 async function guardarConPdf(p, paso) {
   if (await p.locator("ngb-modal-window").count()) throw new Error(`hay una ventana abierta: «${(await textoModal(p))?.slice(0, 120)}»`);
-  const continuar = p.getByRole("button", { name: /^\s*Continuar\s*$/ }).filter({ visible: true }).first();
-  if (!(await continuar.count())) throw new Error("no está el botón «Continuar»");
+  // «Continuar» (nunca «Continuar a emisión»): puede tardar en aparecer o quedar abajo de la página.
+  const continuar = p.getByRole("button", { name: /^\s*Continuar\s*[›>→]?\s*$/ }).filter({ visible: true }).first();
+  await continuar.waitFor({ state: "visible", timeout: 15_000 }).catch(() => {});
+  if (!(await continuar.count())) {
+    const botones = await p
+      .evaluate(() => [...document.querySelectorAll("button")].filter((b) => b.offsetParent).map((b) => b.innerText.trim()).filter(Boolean).slice(0, 12).join(" | "))
+      .catch(() => "?");
+    throw new Error(`no está el botón «Continuar» (botones a la vista: ${botones})`);
+  }
+  await continuar.scrollIntoViewIfNeeded().catch(() => {});
   paso("guardando la cotización");
   await continuar.click();
   await p.getByText("Comparativa de cotizaciones").first().waitFor({ state: "visible", timeout: 60_000 });
@@ -378,11 +386,41 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
         } catch {}
       }
     });
+    let recalcular = false;
+    /**
+     * «Error MID0001 … ROBO PARCIAL PLUS no puede ser contratada ya que excede la antigüedad permitida de 5 años»
+     * (visto el 2026-12-22, Fusion 2016): esa cobertura viene marcada de fábrica. Se cierra el aviso, se desmarca la
+     * casilla que nombra y se pide recalcular. Devuelve true si la quitó.
+     */
+    const quitarNoPermitida = async (msg) => {
+      if (!/no puede ser contratad|excede la antig/i.test(msg)) return false;
+      const marcadasAhora = await p.evaluate(() =>
+        [...document.querySelectorAll("tr")]
+          .filter((tr) => tr.querySelector("input[type=checkbox]:checked"))
+          .map((tr) => [...tr.cells].map((c) => c.innerText.trim()).find((t) => t.length > 3) ?? "")
+          .filter(Boolean),
+      );
+      const cual = marcadasAhora.filter((n) => normalizar(msg).includes(normalizar(n))).sort((a, b) => b.length - a.length)[0];
+      if (!cual) return false;
+      await modal(p).getByRole("button", { name: /Aceptar|Cerrar|OK|Entendido/i }).first().click({ timeout: 5000 }).catch(() => {});
+      await esperar(800);
+      const k = casilla(p, cual);
+      if (await k.isChecked().catch(() => false)) await k.click().catch(() => {});
+      await esperar(600);
+      if (await k.isChecked().catch(() => true)) return false;
+      const motivo = (msg.match(/excede la antig[uü]edad permitida[^.«»]*/i) ?? [])[0];
+      avisos.push(`Afirme no deja contratar «${cual}» para este auto${motivo ? ` (${motivo.trim()})` : ""}; se cotizó sin ella.`);
+      const j = marcadas.indexOf(cual);
+      if (j >= 0) marcadas.splice(j, 1);
+      recalcular = true;
+      return true;
+    };
     const atender = async () => {
-      // Ventanas que salen al recalcular: tope de descuento o fecha de nacimiento.
+      // Ventanas que salen al recalcular: tope de descuento, fecha de nacimiento o cobertura no permitida.
       for (let i = 0; i < 3; i++) {
         const msg = await textoModal(p);
         if (!msg) return null;
+        if (await quitarNoPermitida(msg)) continue;
         const tope = msg.match(/maximo permitido[^\d]*(\d+(?:\.\d+)?)/i);
         if (tope) {
           await modal(p).getByRole("button", { name: "Aceptar" }).click();
@@ -408,6 +446,14 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
         await esperar(800);
         const tope = await atender();
         if (tope !== null) return { tope };
+        if (recalcular) {
+          // Se quitó una cobertura no permitida: se vuelve a escribir el descuento para que recalcule sin ella.
+          recalcular = false;
+          ultima = null;
+          await campo.fill("");
+          await campo.fill(String(valor));
+          await campo.press("Tab");
+        }
       }
       await esperar(1500);
       await atender();
