@@ -14,10 +14,13 @@
 //    Paso 4: prima por asegurado y desglose (prima neta, recargo, derecho de póliza, IVA, prima total). No da folio.
 //  - Prueba: H 49, M 46, M 16, H 12; Zapopan; Plan Más; 1,000 unidades ($3,080,400); deducible $10,000;
 //    coaseguro 10 %; anual → $59,786.79 (igual que el 2026-11-18). Unos 15 s.
+//  - Este portal no da el PDF (solo lo manda por correo): si la computadora tiene la app de escritorio de MetLife se
+//    cotiza ahí (metlife-app.mjs). Además parece traer una tarifa vieja (ver cotizarGMM).
 //  - Nunca «Terminar» (pide nombre y correo para mandárselo al cliente) ni «Venta Cerrada».
 
 import { ErrorCotizacion, SesionCerrada, aNumero, edad, esperar, normalizar } from "../lib/pagina.mjs";
 import { camposUsuario, entrarConFormulario } from "../lib/entrada.mjs";
+import { appInstalada, cotizarConApp } from "./metlife-app.mjs";
 
 const PORTAL = "https://servicios.metlife.com.mx";
 const INICIO = `${PORTAL}/wps/myportal/`;
@@ -150,7 +153,7 @@ async function leerResultado(p) {
   };
 }
 
-async function cotizarGMM(page, datos, { registrar } = {}) {
+async function cotizarEnPortal(page, datos, { registrar } = {}) {
   const p = page;
   const paso = (m) => registrar?.(`  MetLife: ${m}`);
   const avisos = ["Precio de pantalla de MetLife; no da número de cotización."];
@@ -392,6 +395,30 @@ async function cotizarGMM(page, datos, { registrar } = {}) {
   };
 }
 
+/**
+ * Con la app de escritorio instalada se cotiza ahí (precio y PDF, sin sesión). Si falla NO se usa el cotizador en línea:
+ * trae una tarifa vieja. Visto el 2026-12-22 con la misma persona y coberturas: en línea $11,457.65 (1,000 unidades =
+ * $3,080,400, el salario mínimo de 2019) y en la app $27,444.42 (1,000 UMAM = $3,566,220, la UMA de 2026).
+ */
+async function cotizarGMM(page, datos, ctx = {}) {
+  if (appInstalada()) {
+    try {
+      return await cotizarConApp(datos, ctx);
+    } catch (e) {
+      if (e instanceof ErrorCotizacion) throw e;
+      const motivo = (e instanceof Error ? e.message : String(e)).split("\n")[0];
+      ctx.registrar?.(`  MetLife: la app de escritorio no pudo: ${motivo}`);
+      throw new ErrorCotizacion(`La app de escritorio de MetLife no pudo cotizar: ${motivo}`.slice(0, 280));
+    }
+  }
+  const salida = await cotizarEnPortal(page, datos, ctx);
+  salida.resultado.avisos = [
+    "OJO: el cotizador en línea de MetLife parece traer una tarifa vieja (más barata que la real). Instala la app de escritorio de MetLife en la computadora del robot para el precio vigente y su PDF.",
+    ...salida.resultado.avisos,
+  ].slice(0, 10);
+  return salida;
+}
+
 export default {
   clave: "METLIFE",
   nombre: "MetLife",
@@ -416,4 +443,5 @@ export default {
     });
   },
   cotizar: { GMM: cotizarGMM },
+  sinSesion: appInstalada,
 };

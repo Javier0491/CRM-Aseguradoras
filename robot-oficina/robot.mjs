@@ -223,7 +223,9 @@ async function principal() {
         }
       }
 
-      const sabe = guardia.dentro().filter((k) => Object.keys(porClave(k)?.cotizar ?? {}).length > 0);
+      // Con sesión abierta, o que no la necesitan en esta computadora (MetLife con su app de escritorio).
+      const listos = new Set([...guardia.dentro(), ...portales.filter((p) => p.sinSesion?.()).map((p) => p.clave)]);
+      const sabe = [...listos].filter((k) => Object.keys(porClave(k)?.cotizar ?? {}).length > 0);
       const solicitud = await pedirTrabajo(sabe);
       if (!solicitud) {
         await esperar(TIEMPOS.pedirTrabajo * 1000);

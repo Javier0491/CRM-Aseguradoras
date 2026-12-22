@@ -8,6 +8,7 @@
 //   mantener(page)   recarga urlGuardia y dice si sigue dentro                       (nivel 2)
 //   camposClave      qué pide su pantalla de entrada [{ clave, etiqueta, secreta }]
 //   entrar(page, c)  intenta entrar con las claves → { ok } o { ok:false, motivo, mensaje }  (nivel 3)
+//   sinSesion()      (opcional) ¿puede cotizar en esta computadora aunque el portal no tenga sesión?
 //   cotizar          { AUTOS?: fn, GMM?: fn } → (page, datos, ctx) => { resultado, pdf? }
 //
 // Para agregar una aseguradora: crear portales/<nombre>.mjs con esa forma y sumarla aquí. Mientras un
