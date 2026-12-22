@@ -16,6 +16,7 @@
 //    da folio y «Imprimir» trae el PDF (ver guardarConPdf). Nunca «Emitir» ni «Enviar Correo».
 
 import { ErrorCotizacion, SesionCerrada, aNumero, edad, esperar, mejorOpcion, normalizar } from "../lib/pagina.mjs";
+import { versionConIA } from "../lib/version-ia.mjs";
 import { camposUsuario, entrarConFormulario } from "../lib/entrada.mjs";
 import { elegirMarca, elegirTipo } from "../lib/vehiculo.mjs";
 import { pdfOriginal } from "../lib/pdf-portal.mjs";
@@ -239,11 +240,14 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
       .filter((a) => /preCotizacionPoliza/.test(a.getAttribute("href") ?? ""))
       .map((a) => ({ clave: a.innerText.trim(), texto: a.closest("tr")?.innerText.replace(a.innerText, "").trim().replace(/\s+/g, " ") ?? "" }))
   );
-  const { elegida, empatadas } = mejorOpcion(
+  const { elegida: porPalabras, empatadas } = mejorOpcion(
     claves.map((c) => c.texto),
     v.version ?? "",
     { transmision: v.transmision }
   );
+  const ia = await versionConIA("Zurich", claves.map((c) => c.texto), v, paso);
+  if (ia.aviso) avisos.push(ia.aviso);
+  const elegida = ia.elegida ?? porPalabras;
   if (!elegida) {
     const lista = (empatadas.length > 1 ? empatadas : claves.map((c) => c.texto)).slice(0, 10).join(" · ");
     throw new ErrorCotizacion(`Hay varias versiones posibles de ${marca.texto} ${sub.elegida.texto} ${v.anio} en Zurich; indica cuál: ${lista}.`);

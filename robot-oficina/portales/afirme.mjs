@@ -26,6 +26,7 @@
 //  - Nunca «Continuar a emisión», «Emitir» ni «Enviar». Nunca tocar «Cesión de Comisión».
 
 import { ErrorCotizacion, SesionCerrada, aNumero, ddmmaaaa, esperar, mejorOpcion, normalizar } from "../lib/pagina.mjs";
+import { versionConIA } from "../lib/version-ia.mjs";
 import { camposUsuario, entrarConFormulario } from "../lib/entrada.mjs";
 import { elegirMarca, elegirTipo } from "../lib/vehiculo.mjs";
 import { esPdf } from "../lib/pdf-portal.mjs";
@@ -252,7 +253,9 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
     if (!versiones.length) throw new ErrorCotizacion(`Afirme no tiene ${marca.texto} ${sub.elegida.texto} ${v.anio}.`);
     const sinClave = (t) => t.replace(/^\d+\s*-\s*/, "");
     const { elegida, empatadas } = mejorOpcion(versiones.map(sinClave), v.version ?? "", { transmision: v.transmision });
-    let version = elegida;
+    const ia = await versionConIA("Afirme", versiones.map(sinClave), v, paso);
+    if (ia.aviso) avisos.push(ia.aviso);
+    let version = ia.elegida ?? elegida;
     if (!version && empatadas.length > 1) {
       const pv = normalizar(v.version ?? "");
       const puertas = v.puertas ?? (/\bSEDAN\b/.test(pv) ? 4 : /\b(HATCHBACK|HATCH|HB)\b/.test(pv) ? 5 : null);

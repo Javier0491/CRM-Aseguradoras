@@ -17,6 +17,7 @@
 //    comisión. Nunca «Guardar», «Enviar» ni «Emitir». «Imprimir» sí, para el PDF original (autorizado el 2026-12-16).
 
 import { ErrorCotizacion, SesionCerrada, aNumero, ddmmaaaa, esperar, mejorOpcion, normalizar } from "../lib/pagina.mjs";
+import { versionConIA } from "../lib/version-ia.mjs";
 import { camposUsuario, entrarConFormulario } from "../lib/entrada.mjs";
 import { elegirMarca } from "../lib/vehiculo.mjs";
 import { pdfOriginal } from "../lib/pdf-portal.mjs";
@@ -249,11 +250,17 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
     `${v.version ?? ""}`,
     { transmision: v.transmision }
   );
-  if (!elegida && delModelo.length > 1) {
+  const ia = await versionConIA("Mapfre", delModelo.map((o) => o.texto), v, paso);
+  if (ia.aviso) avisos.push(ia.aviso);
+  if (!ia.elegida && !elegida && delModelo.length > 1) {
     const lista = (empatadas.length > 1 ? delModelo.filter((o) => empatadas.includes(conTransmision(o.texto))) : delModelo).map((o) => o.texto).slice(0, 10).join(" · ");
     throw new ErrorCotizacion(`Hay varias versiones posibles de ${marca.texto} ${v.modelo} ${v.anio} en Mapfre; indica cuál: ${lista}.`);
   }
-  const desc = elegida ? delModelo.find((o) => conTransmision(o.texto) === elegida) : delModelo[0];
+  const desc = ia.elegida
+    ? delModelo.find((o) => o.texto === ia.elegida)
+    : elegida
+      ? delModelo.find((o) => conTransmision(o.texto) === elegida)
+      : delModelo[0];
   await selectN(page, 2).selectOption(desc.valor);
   await esperar(1000);
   await selectN(page, 3).selectOption("401");

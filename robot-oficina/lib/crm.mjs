@@ -59,6 +59,25 @@ export async function devolver(id, salida) {
   return { ok: false, status, error: cuerpo?.error ?? `HTTP ${status}` };
 }
 
+/**
+ * Pide a la IA del CRM cuál versión del catálogo es el vehículo pedido. Devuelve { elegida, seguridad, razon } o
+ * null si no respondió (sin internet, IA no configurada, etc.). Solo viaja el vehículo.
+ */
+export async function pedirVersionIA(pedido) {
+  try {
+    const { status, cuerpo } = await llamar("/api/cotizador/robot/version", {
+      method: "POST",
+      headers: encabezados({ "Content-Type": "application/json" }),
+      body: JSON.stringify(pedido),
+    });
+    if (status !== 200 || !cuerpo?.ok) return null;
+    return { elegida: typeof cuerpo.elegida === "string" ? cuerpo.elegida : null, seguridad: cuerpo.seguridad ?? "BAJA", razon: cuerpo.razon ?? "" };
+  } catch (e) {
+    if (e instanceof LlaveInvalida) throw e;
+    return null;
+  }
+}
+
 export async function subirPdf(id, bytes) {
   const { status, cuerpo } = await llamar(`/api/cotizador/robot/pdf?id=${encodeURIComponent(id)}`, {
     method: "POST",

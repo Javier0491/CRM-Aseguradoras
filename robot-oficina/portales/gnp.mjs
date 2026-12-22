@@ -28,6 +28,7 @@
 //  - Nunca «Elige», «Contrata», «Compra», «Comprar», el «Imprime» del paso 5 (es de la póliza) ni «Guardar».
 
 import { ErrorCotizacion, SesionCerrada, aNumero, ddmmaaaa, esperar, mejorOpcion, normalizar } from "../lib/pagina.mjs";
+import { versionConIA } from "../lib/version-ia.mjs";
 import { camposUsuario, entrarConFormulario } from "../lib/entrada.mjs";
 import { cotizarGMM } from "./gnp-gmm.mjs";
 import { esPdf } from "../lib/pdf-portal.mjs";
@@ -459,6 +460,12 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
       throw new ErrorCotizacion(`GNP no encontró ${v.marca} ${v.modelo} ${v.anio}.`);
     }
     let { elegida, empatadas } = elegirDescripcion(opciones, v);
+    const ia = await versionConIA("GNP", opciones, v, paso);
+    if (ia.aviso) avisos.push(ia.aviso);
+    if (ia.elegida) {
+      elegida = ia.elegida;
+      empatadas = [];
+    }
     if (!elegida && empatadas.length > 1 && empatadas.length <= 4 && normalizar(v.version ?? "")) {
       elegida = empatadas[0];
       avisos.push(`GNP tiene varias versiones parecidas; se usó «${elegida}». Otras: ${empatadas.slice(1).join(" · ")}.`);

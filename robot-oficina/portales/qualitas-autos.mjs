@@ -22,6 +22,7 @@
 //  - Nunca se presiona «Emitir» ni «Enviar».
 
 import { ErrorCotizacion, SesionCerrada, aNumero, ddmmaaaa, esperar, mejorOpcion, normalizar } from "../lib/pagina.mjs";
+import { versionConIA } from "../lib/version-ia.mjs";
 import { elegirMarca, elegirTipo } from "../lib/vehiculo.mjs";
 
 const URL_COTIZADOR = "https://agentes360.qualitas.com.mx/group/guest/nueva-cotizacion";
@@ -312,11 +313,14 @@ export async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
     throw new ErrorCotizacion(`No se encontró el modelo «${v.modelo}» de ${marca.texto} ${v.anio} en Qualitas. Modelos que tiene: ${lista}.`);
   }
   const versiones = await elegirYEsperar(page, "#selectType", t.elegida.valor, "#selectVersion");
-  const { elegida, empatadas } = mejorOpcion(
+  const { elegida: porPalabras, empatadas } = mejorOpcion(
     versiones.map((o) => o.texto),
     v.version ?? "",
     { transmision: v.transmision }
   );
+  const ia = await versionConIA("Qualitas", versiones.map((o) => o.texto), v, paso);
+  if (ia.aviso) avisos.push(ia.aviso);
+  const elegida = ia.elegida ?? porPalabras;
   if (!elegida) {
     const lista = (empatadas.length > 1 ? empatadas : versiones.map((o) => o.texto)).slice(0, 10).join(" · ");
     throw new ErrorCotizacion(`Hay varias versiones posibles de ${marca.texto} ${t.elegida.texto} ${v.anio} en Qualitas; indica cuál: ${lista}.`);

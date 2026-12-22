@@ -24,6 +24,7 @@
 //  - Nunca «Guardar», «Enviar por correo» ni «Solicitar Póliza». «Imprimir» sí, para el PDF original (autorizado el 2026-12-16).
 
 import { ErrorCotizacion, SesionCerrada, aNumero, esperar, mejorOpcion, normalizar } from "../lib/pagina.mjs";
+import { versionConIA } from "../lib/version-ia.mjs";
 import { camposUsuario, entrarConFormulario } from "../lib/entrada.mjs";
 import { elegirMarca, elegirTipo } from "../lib/vehiculo.mjs";
 import { leerClaves } from "../lib/claves.mjs";
@@ -360,7 +361,9 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
   const versiones = await esperarGuia(page, submarcas);
   if (!versiones.length) throw new ErrorCotizacion(`HDI no mostró versiones de ${marca.texto} ${sub.elegida.texto} ${v.anio}.`);
   const { elegida, empatadas } = mejorOpcion(versiones, v.version ?? "", { transmision: v.transmision });
-  let version = elegida;
+  const ia = await versionConIA("HDI", versiones, v, paso);
+  if (ia.aviso) avisos.push(ia.aviso);
+  let version = ia.elegida ?? elegida;
   if (!version && empatadas.length > 1) {
     // HDI separa sedán y hatchback solo por las puertas.
     const pv = normalizar(v.version ?? "");

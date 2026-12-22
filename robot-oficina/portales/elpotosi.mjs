@@ -19,6 +19,7 @@
 //  - Nunca «Ir a emisión». «Imprimir»/«Guardar» sí, para el PDF original (autorizado el 2026-12-16).
 
 import { ErrorCotizacion, SesionCerrada, aNumero, ddmmaaaa, edad, esperar, mejorOpcion, normalizar } from "../lib/pagina.mjs";
+import { versionConIA } from "../lib/version-ia.mjs";
 import { estadoDeCP } from "../lib/estados.mjs";
 import { camposUsuario, prellenarFormulario } from "../lib/entrada.mjs";
 import { pdfOriginal } from "../lib/pdf-portal.mjs";
@@ -209,11 +210,16 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
   await vehs.first().waitFor({ timeout: 20_000 }).catch(() => {});
   const textos = (await vehs.allInnerTexts()).map((t) => t.trim().replace(/\s+/g, " "));
   if (!textos.length) throw new ErrorCotizacion(`El Potosí no encontró «${v.marca} ${v.modelo}» ${v.anio}.`);
-  const { elegida: version, empatadas } = mejorOpcion(textos, `${v.modelo} ${v.version ?? ""}`, { transmision: v.transmision });
+  const { elegida: porPalabras, empatadas } = mejorOpcion(textos, `${v.modelo} ${v.version ?? ""}`, { transmision: v.transmision });
+  const ia = await versionConIA("El Potosí", textos, v, paso);
+  if (ia.aviso) avisos.push(ia.aviso);
+  const version = ia.elegida ?? porPalabras;
   if (!version) {
     throw new ErrorCotizacion(`Hay varias versiones posibles de ${v.marca} ${v.modelo} ${v.anio} en El Potosí; indica cuál: ${(empatadas.length > 1 ? empatadas : textos).slice(0, 8).join(" · ")}.`);
   }
-  await vehs.filter({ hasText: version.split(",")[0] }).first().click();
+  // Por su lugar en la lista: «SE LUXURY» también es el principio de «SE LUXURY PLUS».
+  const lugar = textos.indexOf(version);
+  await (lugar >= 0 ? vehs.nth(lugar) : vehs.filter({ hasText: version.split(",")[0] }).first()).click();
   await esperar(3500);
   const clave = await page.inputValue("#txtClaveVehiculo");
   if (!clave) throw new ErrorCotizacion("El Potosí no asignó la clave del vehículo.");
