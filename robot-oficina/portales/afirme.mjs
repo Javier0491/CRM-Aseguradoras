@@ -29,7 +29,7 @@ import { ErrorCotizacion, SesionCerrada, aNumero, ddmmaaaa, esperar, mejorOpcion
 import { versionConIA } from "../lib/version-ia.mjs";
 import { camposUsuario, entrarConFormulario } from "../lib/entrada.mjs";
 import { elegirMarca, elegirTipo } from "../lib/vehiculo.mjs";
-import { esPdf } from "../lib/pdf-portal.mjs";
+import { bajarPdf, botonALaVista, esPdf } from "../lib/pdf-portal.mjs";
 import { capturar } from "../lib/capturas.mjs";
 
 const CERCANIA = "https://www.afirmeseguros.com/cercania360";
@@ -85,49 +85,62 @@ async function abrirCotizador(page) {
 
 // ───────────────────────────── ayudas ─────────────────────────────
 
+const VER_FORMATO = /^Ver formato de cotizaci[oó]n$/i;
+
 /**
  * Paso 2 → «Continuar» (guarda la tarjeta elegida; no emite) → «Comparativa de cotizaciones» → «Ver formato de
- * cotización» → PDF del iframe data:. Devuelve { folio, pdf, total }. Nunca «Continuar a emisión» ni «Enviar».
+ * cotización» → PDF de la ventana (el del iframe o, si no viene ahí, «Descargar PDF»). Devuelve { folio, pdf, total }.
+ * Nunca «Continuar a emisión» ni «Enviar».
  */
-async function guardarConPdf(p, paso) {
+export async function guardarConPdf(p, paso) {
   if (await p.locator("ngb-modal-window").count()) throw new Error(`hay una ventana abierta: «${(await textoModal(p))?.slice(0, 120)}»`);
-  // «Continuar» (nunca «Continuar a emisión»): puede tardar en aparecer o quedar abajo de la página.
-  const continuar = p.getByRole("button", { name: /^\s*Continuar\s*[›>→]?\s*$/ }).filter({ visible: true }).first();
-  await continuar.waitFor({ state: "visible", timeout: 15_000 }).catch(() => {});
-  if (!(await continuar.count())) {
-    const botones = await p
-      .evaluate(() => [...document.querySelectorAll("button")].filter((b) => b.offsetParent).map((b) => b.innerText.trim()).filter(Boolean).slice(0, 12).join(" | "))
-      .catch(() => "?");
-    throw new Error(`no está el botón «Continuar» (botones a la vista: ${botones})`);
+  let ver = await botonALaVista(p, VER_FORMATO, 0);
+  if (!ver) {
+    const continuar = await botonALaVista(p, /^Continuar$/i);
+    if (!continuar) {
+      const botones = await p
+        .evaluate(() => [...document.querySelectorAll("button")].filter((b) => b.offsetParent).map((b) => b.innerText.trim() + (b.disabled ? " (apagado)" : "")).filter(Boolean).slice(0, 12).join(" | "))
+        .catch(() => "?");
+      throw new Error(`no está el botón «Continuar» (botones a la vista: ${botones})`);
+    }
+    paso("guardando la cotización");
+    await continuar.click();
+    for (let i = 0; i < 60 && !ver; i++) {
+      ver = await botonALaVista(p, VER_FORMATO, 1000);
+      const msg = ver ? null : await textoModal(p);
+      if (msg) throw new Error(`Afirme dijo: «${msg.slice(0, 150)}»`);
+    }
   }
-  await continuar.scrollIntoViewIfNeeded().catch(() => {});
-  paso("guardando la cotización");
-  await continuar.click();
-  await p.getByText("Comparativa de cotizaciones").first().waitFor({ state: "visible", timeout: 60_000 });
   await esperar(1500);
-  const msg = await textoModal(p);
-  if (msg) throw new Error(`Afirme dijo: «${msg.slice(0, 150)}»`);
   const texto = (await p.locator("body").innerText()).replace(/\s+/g, " ");
   const folio = (texto.match(/No\. Cotizaci[oó]n:\s*(\d+)/i) ?? [])[1] ?? null;
   const total = aNumero((texto.match(/Prima Total\s*\$\s*([\d,]+\.\d\d)/i) ?? [])[1]);
   if (folio) paso(`cotización guardada con número ${folio}`);
+  if (!ver) {
+    paso("no apareció «Ver formato de cotización»: sin PDF de Afirme");
+    return { folio, pdf: null, total };
+  }
 
-  const ver = p.getByRole("button", { name: /Ver formato de cotizaci/i }).filter({ visible: true }).first();
-  if (!(await ver.count())) return { folio, pdf: null, total };
   await ver.click();
   const marco = p.locator("ngb-modal-window iframe[src^='data:application/pdf']").first();
   const listo = await marco
-    .waitFor({ state: "attached", timeout: 60_000 })
+    .waitFor({ state: "attached", timeout: 30_000 })
     .then(() => true)
     .catch(() => false);
   let pdf = null;
+  let como = "de la ventana";
   if (listo) {
     const src = (await marco.getAttribute("src")) ?? "";
     const b = Buffer.from(src.slice(src.indexOf(",") + 1).split("#")[0], "base64");
     if (esPdf(b)) pdf = b;
   }
-  paso(pdf ? `PDF original de Afirme (${Math.round(pdf.length / 1024)} KB)` : "Afirme no mostró el PDF de la cotización");
-  await modal(p).getByRole("button", { name: /^\s*Cerrar\s*$/ }).first().click({ timeout: 5000 }).catch(() => {});
+  if (!pdf) {
+    const descargar = await botonALaVista(p, /^Descargar( PDF)?$/i);
+    if (descargar) ({ pdf, como } = await bajarPdf(p, descargar));
+    else como = "no apareció «Descargar PDF»";
+  }
+  paso(pdf ? `PDF original de Afirme (${Math.round(pdf.length / 1024)} KB, ${como})` : `sin PDF de Afirme: ${como}`);
+  await (await botonALaVista(p, /^Cerrar$/i, 0))?.click({ timeout: 5000 }).catch(() => {});
   return { folio, pdf, total };
 }
 
@@ -387,6 +400,7 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
       }
     });
     let recalcular = false;
+    let erroresServicio = 0;
     /**
      * «Error MID0001 … ROBO PARCIAL PLUS no puede ser contratada ya que excede la antigüedad permitida de 5 años»
      * (visto el 2026-12-22, Fusion 2016): esa cobertura viene marcada de fábrica. Se cierra el aviso, se desmarca la
@@ -433,6 +447,15 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
           await modal(p).getByRole("button", { name: "Continuar" }).click();
           await esperar(5000);
           continue;
+        }
+        // Falla pasajera de Afirme («Error al ejecutar servicio de descuento», 2026-12-22): se acepta y se recalcula.
+        if (/error al ejecutar/i.test(msg) && erroresServicio < 2) {
+          erroresServicio++;
+          paso("Afirme falló al calcular el descuento; se intenta otra vez");
+          await modal(p).getByRole("button", { name: "Aceptar" }).click({ timeout: 5000 }).catch(() => {});
+          await esperar(3000);
+          recalcular = true;
+          return null;
         }
         throw new ErrorCotizacion(`Afirme dijo: «${msg.slice(0, 200)}»`);
       }

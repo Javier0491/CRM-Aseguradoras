@@ -23,7 +23,8 @@
 import { ErrorCotizacion, SesionCerrada, aNumero, edad, esperar, normalizar } from "../lib/pagina.mjs";
 import { camposUsuario, entrarConFormulario } from "../lib/entrada.mjs";
 import { estadoDeCP } from "../lib/estados.mjs";
-import { pdfOriginal } from "../lib/pdf-portal.mjs";
+import { bajarPdf, botonALaVista } from "../lib/pdf-portal.mjs";
+import { capturar } from "../lib/capturas.mjs";
 
 const OFICINA = "https://oficina.planseguro.com.mx";
 const INICIO = `${OFICINA}/Portal/Inicio`;
@@ -62,6 +63,34 @@ const SIN_EQUIVALENTE = {
   ESTUDIANTES_EXTRANJERO: "estudiantes en el extranjero",
   MUERTE_ACCIDENTAL: "muerte accidental",
 };
+
+/**
+ * PDF original (autorizado el 2026-12-16): «Descargar», hasta abajo del resumen, abre una ventanita a la derecha con otro
+ * «Descargar», que es el que entrega el archivo (lo indicó el dueño el 2026-12-22). Nunca «Compartir» ni «Llenar Solicitud».
+ */
+export async function descargarPdf(p, paso) {
+  const primero = await botonALaVista(p, /^Descargar$/i);
+  if (!primero) {
+    paso("sin PDF: no apareció «Descargar» en el resumen");
+    return null;
+  }
+  // Se marcan los que ya estaban, para distinguir el de la ventanita.
+  await p.evaluate(() => {
+    for (const b of document.querySelectorAll("button, a")) if (b.innerText.trim().toLowerCase() === "descargar" && b.getClientRects().length > 0) b.setAttribute("data-zs-visto", "");
+  });
+  await p.locator("[data-zs-visto]").first().click({ timeout: 15_000 });
+  const segundo = await botonALaVista(p, /^Descargar( PDF)?$/i, 20_000);
+  if (!segundo) {
+    paso("sin PDF: no se abrió la ventanita con el segundo «Descargar»");
+    await capturar(p, "PLAN_SEGURO_pdf");
+    return null;
+  }
+  await p.waitForTimeout(800); // termina de deslizarse
+  const { pdf, como } = await bajarPdf(p, segundo);
+  paso(pdf ? `PDF original de Plan Seguro (${Math.round(pdf.length / 1024)} KB, ${como})` : `sin PDF de Plan Seguro: ${como}`);
+  if (!pdf) await capturar(p, "PLAN_SEGURO_pdf");
+  return pdf;
+}
 
 const esApi = (r, nombre) => r.request().method() === "POST" && new URL(r.url()).pathname.endsWith(`/api/${nombre}`);
 const pesos = (n) => `$${Number(n).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -457,8 +486,11 @@ async function cotizarGMM(page, datos, { registrar } = {}) {
   if (datos.notas) fin.push(`Notas: ${datos.notas}`);
   fin.push("Precio de pantalla de Plan Seguro; la cotización queda en «Cotizaciones guardadas» del portal.");
 
-  // PDF original (autorizado el 2026-12-16): «Descargar» del resumen. Nunca «Compartir» ni «Llenar Solicitud».
-  const pdf = await pdfOriginal(p, [/^\s*Descargar\s*$/i], { paso: (t) => registrar?.(`  Plan Seguro: ${t}`), nombre: "PLAN_SEGURO" });
+  const avisar = (t) => registrar?.(`  Plan Seguro: ${t}`);
+  const pdf = await descargarPdf(p, avisar).catch((e) => {
+    avisar(`sin PDF de Plan Seguro: ${e instanceof Error ? e.message.split("\n")[0] : e}`);
+    return null;
+  });
 
   registrar?.(`Plan Seguro: ${plan} ${forma} ${pesos(primaTotal)} (${g.numeroCotizacion})`);
   return {

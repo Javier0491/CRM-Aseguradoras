@@ -150,6 +150,29 @@ function donde(p) {
   }
 }
 
+/**
+ * Botón por el texto que SE VE. getByRole usa el nombre accesible, y en Afirme a veces no es el texto (o el botón
+ * queda marcado como oculto para lectores): el 2026-12-22 no encontró un «Continuar» que estaba a la vista.
+ * Espera hasta `ms` a que esté visible y activo; null si no aparece. Los que tengan data-zs-visto no cuentan.
+ */
+export async function botonALaVista(p, re, ms = 15_000) {
+  const t0 = Date.now();
+  do {
+    const i = await p
+      .evaluate(
+        ([fuente, banderas]) => {
+          const r = new RegExp(fuente, banderas);
+          return [...document.querySelectorAll("button, a")].findIndex((b) => b.getClientRects().length > 0 && !b.disabled && !b.hasAttribute("data-zs-visto") && r.test(b.innerText.trim()));
+        },
+        [re.source, re.flags]
+      )
+      .catch(() => -1);
+    if (i >= 0) return p.locator("button, a").nth(i);
+    await p.waitForTimeout(500);
+  } while (Date.now() - t0 < ms);
+  return null;
+}
+
 /** Botón o enlace visible cuyo texto (o valor, en un input) coincide con `texto`. */
 export const botonConTexto = (page, texto) =>
   page

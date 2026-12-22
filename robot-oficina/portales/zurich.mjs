@@ -20,6 +20,7 @@ import { versionConIA } from "../lib/version-ia.mjs";
 import { camposUsuario, entrarConFormulario } from "../lib/entrada.mjs";
 import { elegirMarca, elegirTipo } from "../lib/vehiculo.mjs";
 import { pdfOriginal } from "../lib/pdf-portal.mjs";
+import { capturar } from "../lib/capturas.mjs";
 
 const PORTAL = "https://www.zurich.com.mx/PortalAgentes";
 const NUEVO = "https://miportal.zurich.com.mx/agente/inicio";
@@ -102,6 +103,19 @@ async function recalcular(page, accion) {
   await accion();
   await resp;
   await esperar(1500);
+}
+
+/** ¿Ya se ve la tabla de coberturas de la pestaña (llegó y está desplegada)? Espera hasta `ms`. */
+async function hayCoberturas(page, tab, ms) {
+  const t0 = Date.now();
+  do {
+    const n = await page
+      .evaluate((t) => [...document.querySelectorAll(`#tabs-${t} tr`)].filter((tr) => !tr.querySelector("tr") && tr.cells.length >= 5 && tr.getClientRects().length > 0 && tr.cells[1].textContent.includes(">")).length, tab)
+      .catch(() => 0);
+    if (n > 0) return true;
+    await esperar(500);
+  } while (Date.now() - t0 < ms);
+  return false;
 }
 
 /** Datos de un renglón del detalle de coberturas en la pestaña activa, buscado por su nombre. */
@@ -290,13 +304,21 @@ async function cotizarAutos(page, datos, { registrar = () => {} } = {}) {
   const paquete = cob.paquete ?? "AMPLIA";
   const tab = PAQUETE[paquete] ?? 1;
   const detalle = page.getByText("Detalle de Coberturas", { exact: true }).first();
-  if (await detalle.isVisible().catch(() => false)) {
-    await detalle.click();
-    await esperar(1500);
+  // La tabla de coberturas llega por separado y puede tardar (PC del robot, 2026-12-22: no había llegado, se leyó el
+  // precio con las coberturas de fábrica y «Guardar» no avanzó). Sin tabla no hay precio confiable.
+  for (let i = 0; i < 3 && !(await hayCoberturas(page, 1, i === 0 ? 0 : 20_000)); i++) {
+    if (i === 0) await detalle.waitFor({ state: "visible", timeout: 20_000 }).catch(() => {});
+    if (await detalle.isVisible().catch(() => false)) await detalle.click().catch(() => {});
   }
+  if (!(await hayCoberturas(page, 1, 20_000))) {
+    await revisarSesion(page);
+    throw new ErrorCotizacion("Zurich no mostró la tabla de coberturas: no se da precio para no cotizar con coberturas distintas a las pedidas. Vuelve a intentarla.");
+  }
+  await esperar(1500);
   if (tab !== 1) {
     await recalcular(page, () => page.locator(`a[href='#tabs-${tab}']`).click());
     await page.locator(`#tabs-${tab}`).getByText("Prima Total").first().waitFor({ timeout: 30_000 }).catch(() => {});
+    if (!(await hayCoberturas(page, tab, 20_000))) throw new ErrorCotizacion("Zurich no mostró las coberturas de ese paquete. Vuelve a intentarla.");
   }
 
   const fijos = [
@@ -436,10 +458,24 @@ async function guardarConPdf(page, tab, datos, paso) {
   paso("guardando la cotización (beneficiario: el titular)");
   const boton = page.locator(`#btnGuardar${tab}`);
   if ((await boton.getAttribute("value").catch(() => null)) !== "Guardar") throw new Error("no está el botón «Guardar»");
-  await Promise.all([
-    page.waitForURL(/preGuardaCotizacionPoliza/, { timeout: 60_000 }),
-    boton.evaluate((b) => b.click()),
-  ]);
+  await alertas(page).catch(() => []); // los de antes no cuentan
+  const guardo = page.waitForURL(/preGuardaCotizacionPoliza/, { timeout: 60_000 }).then(() => true).catch(() => false);
+  await boton.evaluate((b) => b.click());
+  if (!(await guardo)) {
+    // Se quedó en la misma pantalla (visto el 2026-12-22): se anota qué dijo Zurich, para saber qué faltó.
+    const a = await alertas(page).catch(() => []);
+    const enPantalla = await page
+      .evaluate(() =>
+        [...document.querySelectorAll(".modal, .ui-dialog, [role=dialog], .alert, .error, .has-error, .text-danger")]
+          .filter((e) => e.getClientRects().length > 0)
+          .map((e) => e.innerText.replace(/\s+/g, " ").trim())
+          .filter(Boolean)
+          .slice(0, 3)
+      )
+      .catch(() => []);
+    await capturar(page, "ZURICH_pdf");
+    throw new Error(`«Guardar» no avanzó${a.length || enPantalla.length ? `; Zurich dijo: «${[...a, ...enPantalla].join(" · ").slice(0, 180)}»` : " y Zurich no dijo por qué"} (sin PDF)`);
+  }
 
   const moral = (datos.tipoPersona ?? "FISICA") === "MORAL";
   const partes = titular.split(" ");

@@ -9,7 +9,7 @@ import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-export const VERSION = "1.2.14";
+export const VERSION = "1.2.15";
 
 export const DIR_CONFIG = join(homedir(), ".zensecure");
 
